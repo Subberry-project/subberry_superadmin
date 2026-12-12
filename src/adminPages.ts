@@ -1,5 +1,5 @@
 ﻿import {
-  Activity, Building2, CircleAlert, ClipboardCheck, CreditCard, LayoutDashboard,
+  Activity, Building2, ClipboardCheck, CreditCard, LayoutDashboard,
   MessageCircle, Tags, UserRound, UsersRound, WalletCards,
 } from 'lucide-react'
 
@@ -13,9 +13,8 @@ export const pages = [
   { path: '/transactions', title: 'Transactions', icon: CreditCard, group: 'Commerce' },
   { path: '/customer-queries', title: 'Customer Queries', icon: MessageCircle, group: 'Support' },
   { path: '/business-queries', title: 'Business Queries', icon: MessageCircle, group: 'Support' },
-  { path: '/system-issues', title: 'System Issues', icon: CircleAlert, group: 'Support' },
   { path: '/activity-logs', title: 'Activity Logs', icon: Activity, group: 'Support' },
-  { path: '/admin-profile', title: 'Admin Profile', icon: UserRound, group: 'Account' },
+  { path: '/admin-profile', title: 'Admin Profile', icon: UserRound, group: null },
 ] as const
 
 export type AdminPage = typeof pages[number]

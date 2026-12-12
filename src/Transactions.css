@@ -1,0 +1,121 @@
+.transactions-table {
+  min-width: 700px;
+  table-layout: fixed;
+}
+.transactions-table th:first-child { width: 21%; }
+.transactions-table th:nth-child(2) { width: 15%; }
+.transactions-table th:nth-child(5) { width: 12%; }
+.transactions-table th:nth-child(6) { width: 17%; }
+.transactions-table th:last-child { width: 42px; }
+.transactions-table td { overflow-wrap: anywhere; }
+.transactions-table .approval-status { white-space: normal; }
+.transaction-table-reference {
+  display: block;
+  overflow: hidden;
+  color: var(--heading);
+  font-weight: 600;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.transaction-table-date { white-space: nowrap; }
+.transaction-table-date span { display: block; color: var(--muted); font-size: 12px; }
+.transactions-table .transaction-table-amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.transaction-detail-page { container: transaction-detail / inline-size; }
+.transaction-detail-heading { margin: 16px 0; }
+.admin-shell .transaction-detail-heading h1 { margin: 0; }
+.transaction-summary {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 18px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--portal-background);
+}
+.transaction-summary-payment {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  min-width: 0;
+}
+.transaction-summary-payment:has(+ .transaction-summary-fields) {
+  padding-right: 18px;
+  border-right: 1px solid var(--border);
+}
+.transaction-summary-payment .approval-status { margin: 0; }
+.transaction-summary-total { display: grid; gap: 4px; }
+.transaction-summary-total strong {
+  color: var(--heading);
+  font-size: clamp(20px, 3vw, 26px);
+  font-weight: 650;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.transaction-summary-fields {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr));
+  gap: 10px 14px;
+  min-width: 0;
+  margin: 0;
+}
+.transaction-summary-total span, .transaction-summary-fields dt { color: var(--muted); font-size: 12px; }
+.transaction-summary-fields dd { margin: 4px 0 0; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+
+.transaction-detail-sections {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 14px;
+}
+.transaction-detail-sections > .transaction-detail-section { grid-column: 1 / -1; }
+.transaction-detail-column { display: grid; gap: 14px; min-width: 0; }
+.transaction-detail-column:empty { display: none; }
+.transaction-detail-sections:has(> .transaction-detail-column:empty) { grid-template-columns: minmax(0, 1fr); }
+.transaction-detail-section {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.transaction-detail-section h2 { margin: 0 0 7px; font-size: 15px; }
+.transaction-fields { margin: 0; }
+.transaction-fields > div {
+  display: grid;
+  grid-template-columns: minmax(0, min(42%, 150px)) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.transaction-fields > div:last-child { padding-bottom: 0; }
+.transaction-fields dt { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.transaction-fields dd { margin: 0; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; white-space: pre-wrap; }
+.transaction-items { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
+.transaction-items :is(th, td) { padding: 7px 0; overflow-wrap: anywhere; }
+.transaction-items :is(th, td):not(:last-child) { padding-right: 12px; }
+.transaction-items th { color: var(--muted); font-size: 12px; font-weight: 600; }
+.transaction-items td { border-top: 1px solid var(--border); }
+.transaction-items .transaction-item-number { text-align: right; font-variant-numeric: tabular-nums; }
+.transaction-refunds { margin: 0; padding: 0; list-style: none; }
+.transaction-refunds li + li { margin-top: 12px; padding-top: 6px; border-top: 1px solid var(--border); }
+.transaction-refunds li + li .transaction-fields > div:first-child { border-top: 0; }
+
+@container transaction-detail (max-width: 720px) {
+  .transaction-detail-sections { grid-template-columns: minmax(0, 1fr); }
+  .transaction-summary { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .transaction-summary-payment:has(+ .transaction-summary-fields) {
+    width: 100%;
+    padding: 0 0 12px;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .transaction-summary-fields { width: 100%; }
+}

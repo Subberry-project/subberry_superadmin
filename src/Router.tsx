@@ -1,26 +1,112 @@
-﻿import { useState } from 'react'
-import { Navigate, Route, Routes, useNavigate } from 'react-router-dom'
+﻿import { useEffect, useState } from 'react'
+import { onIdTokenChanged } from 'firebase/auth'
+import { Navigate, Route, Routes } from 'react-router-dom'
 import App from './App'
 import { AdminLayout } from './AdminLayout'
 import { pages } from './adminPages'
+import { auth } from './services/firebase'
+import { firebaseError, loadBusinessApplications, watchPendingChanges } from './services/businessApplications'
+import type { BusinessApplication } from './services/businessApplications'
+
+type Access =
+  | { kind: 'checking' }
+  | { kind: 'signed-out' }
+  | { kind: 'denied'; error: string }
+  | { kind: 'allowed'; email: string; fullName: string; applications: BusinessApplication[]; queueError?: string }
 
 export default function Router() {
-  const [email, setEmail] = useState('')
-  const navigate = useNavigate()
-  const preview = import.meta.env.DEV && !import.meta.env.VITE_SIGN_IN_URL
+  const [access, setAccess] = useState<Access>({ kind: 'checking' })
+
+  useEffect(() => {
+    let revision = 0
+    let authorizedUid: string | undefined
+    const unsubscribe = onIdTokenChanged(auth, (user) => {
+      const current = ++revision
+      if (!user) {
+        authorizedUid = undefined
+        setAccess({ kind: 'signed-out' })
+        return
+      }
+
+      // The callable authorizes access using the signed-in Firebase user's ID token.
+      if (authorizedUid !== user.uid) setAccess({ kind: 'checking' })
+      void user.getIdTokenResult().then(({ claims }) => {
+        if (claims.role !== 'Super Admin' || claims.isActive !== true) {
+          throw new Error('An active Super Admin account is required.')
+        }
+        return loadBusinessApplications()
+      }).then((applications) => {
+        if (current === revision) {
+          authorizedUid = user.uid
+          setAccess({ kind: 'allowed', email: user.email ?? '', fullName: user.displayName?.trim() ?? '', applications })
+        }
+      }).catch((error) => {
+        if (current === revision) {
+          authorizedUid = undefined
+          setAccess({ kind: 'denied', error: firebaseError(error) })
+        }
+      })
+    })
+
+    return () => {
+      revision++
+      unsubscribe()
+    }
+  }, [])
+
+  const allowed = access.kind === 'allowed'
+  useEffect(() => {
+    if (!allowed) return
+    const user = auth.currentUser
+    let revision = 0
+    let active = true
+    function refresh() {
+      const current = ++revision
+      void loadBusinessApplications().then((applications) => {
+        if (active && current === revision && auth.currentUser === user) {
+          setAccess((previous) => previous.kind === 'allowed' ? { ...previous, applications, queueError: undefined } : previous)
+        }
+      }).catch((error) => {
+        if (active && current === revision && auth.currentUser === user) {
+          setAccess((previous) => previous.kind === 'allowed' ? { ...previous, queueError: firebaseError(error) } : previous)
+        }
+      })
+    }
+    const unsubscribe = watchPendingChanges(refresh, refresh)
+    window.addEventListener('focus', refresh)
+    window.addEventListener('subberry-review-saved', refresh)
+    return () => {
+      active = false
+      unsubscribe()
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('subberry-review-saved', refresh)
+    }
+  }, [allowed])
+
+  if (access.kind === 'checking') {
+    return <main className="admin-content"><p role="status">Checking Super Admin access…</p></main>
+  }
 
   return <Routes>
-    <Route path="/" element={<App onSignIn={(address) => {
-      setEmail(address)
-      navigate('/dashboard', { replace: true })
-    }} />} />
+    <Route path="/" element={access.kind === 'allowed' ? <Navigate to="/dashboard" replace /> :
+      <App accessError={access.kind === 'denied' ? access.error : ''} />} />
     <Route path="/login" element={<Navigate to="/" replace />} />
-    {pages.map((page) => <Route key={page.path} path={page.path} element={email || preview
-      ? <AdminLayout page={page} email={email} preview={preview} onSignOut={() => {
-        setEmail('')
-        navigate('/', { replace: true })
+    {pages.flatMap((page) => (page.path === '/businesses' ? [page.path, '/businesses/:businessId']
+      : page.path === '/customers' ? [page.path, '/customers/:customerId']
+        : page.path === '/membership-plans' ? ['/membership-plans/:businessId?']
+          : page.path === '/transactions' ? ['/transactions/:transactionId?'] : [page.path])
+      .map((path) => <Route key={path} path={path} element={access.kind === 'allowed'
+      ? <AdminLayout page={page} email={access.email} fullName={access.fullName} applications={access.applications} queueError={access.queueError}
+        onProfileUpdated={(fullName, email) => {
+          setAccess((current) => current.kind === 'allowed' ? { ...current, fullName, email } : current)
+        }} onReviewed={(businessId) => {
+        setAccess((current) => current.kind === 'allowed' ? {
+          ...current,
+          applications: current.applications.filter((application) => application.businessId !== businessId),
+        } : current)
+        window.dispatchEvent(new Event('subberry-review-saved'))
       }} />
-      : <Navigate to="/" replace />} />)}
+      : access.kind === 'signed-out' ? <App accessError="" /> : <Navigate to="/" replace />} />))}
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes>
 }
