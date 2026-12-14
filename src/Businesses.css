@@ -97,3 +97,44 @@
   .business-detail-tabs button svg { width: 15px; height: 15px; }
   .business-detail-page .business-detail-panel .approval-details > div { gap: 9px; }
 }
+
+.business-delete, .business-delete-confirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid #fecaca;
+  border-radius: 9px;
+  padding: 9px 14px;
+  background: var(--surface);
+  color: #991b1b;
+  font-size: 13px;
+  font-weight: 600;
+}
+.business-delete:hover { background: #fff1f2; }
+.business-delete-dialog {
+  width: min(460px, calc(100vw - 32px));
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: clamp(18px, 4vw, 28px);
+  color: var(--heading);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+  box-shadow: 0 18px 60px rgb(0 0 0 / 15%);
+}
+.business-delete-dialog::backdrop { background: rgb(0 0 0 / 42%); }
+.business-delete-dialog small { color: var(--muted); }
+.business-delete-dialog label { display: block; margin-top: 18px; font-size: 13px; }
+.business-delete-dialog input {
+  width: 100%;
+  margin-top: 7px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+}
+.business-delete-dialog [role="alert"] { color: #991b1b; }
+.business-delete-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+.business-delete-confirm { color: white; background: #b91c1c; border-color: #b91c1c; }
+.business-delete-confirm:hover:not(:disabled) { background: #991b1b; }
+.business-delete-dialog button:disabled { opacity: .5; cursor: default; }

@@ -9,9 +9,11 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { Link, useNavigate } from 'react-router-dom'
 import type { To } from 'react-router-dom'
 import { watchDashboardPeriod } from './services/dashboard'
+import { completedPurchase } from './services/customerActivity'
 import type { DashboardFeed, DashboardRecord } from './services/dashboard'
-import { dateOf, recordText, registrationDate, supportCollections, watchCustomers, watchRecords } from './services/liveRecords'
-import { businessReviewStatus } from './services/businessApplications'
+import { membershipActive } from './services/customerMemberships'
+import { recordText, registrationDate, supportCollections, watchCustomers, watchRecords } from './services/liveRecords'
+import { businessReviewStatus, isRemovedBusiness } from './services/businessApplications'
 import { amountInRupees, formatTransactionAmount, transactionAmount, transactionDetailsLocation } from './services/transactions'
 import type { BusinessApplication } from './services/businessApplications'
 import './Dashboard.css'
@@ -21,7 +23,6 @@ const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: '
 const dateLabel = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
 
 const attentionItems = [
-  { key: 'approvals', title: 'Pending business approvals', path: '/business-approvals', icon: ClipboardCheck },
   { key: 'customers', title: 'Unresolved customer queries', path: '/customer-queries', icon: MessageCircle,
     collection: supportCollections.customer },
   { key: 'businesses', title: 'Unresolved business queries', path: '/business-queries', icon: MessagesSquare,
@@ -39,16 +40,6 @@ function inPeriod(records: DashboardRecord[] | undefined, start: Date, end: Date
     const date = registrationDate(record)
     return date && date >= start && date < end
   })
-}
-
-function captured(record: DashboardRecord) {
-  return [record.status, record.paymentStatus].some((value) =>
-    typeof value === 'string' && ['captured', 'paid', 'success', 'succeeded', 'successful'].includes(value.toLowerCase()))
-}
-
-function membershipActive(record: DashboardRecord) {
-  const expiresAt = dateOf(record.expiresAt ?? record.currentPeriodEnd)
-  return record.status === 'active' && (!expiresAt || expiresAt.getTime() > Date.now())
 }
 
 function sum(records: DashboardRecord[] | undefined, getAmount: (record: DashboardRecord) => number | undefined) {
@@ -71,7 +62,7 @@ function MetricValue({ value, previous, feed, money = false, currentOnly = false
   return <>
     <strong>{(money ? currency : number).format(value)}</strong>
     {currentOnly ? <small>Currently active in this registration period</small> : change === undefined
-      ? <small>{previous === 0 && value === 0 ? 'No change from previous period' : 'No comparison baseline'}</small>
+      ? previous === 0 && value === 0 && <small>No change from previous period</small>
       : <small><span className={change < 0 ? 'metric-down' : change > 0 ? 'metric-up' : undefined}>
         {change > 0 ? '+' : ''}{change}%
       </span> from previous period</small>}
@@ -90,9 +81,7 @@ function MetricLink({ label, icon: Icon, path, onNavigate, children }: {
   </Link>
 }
 
-function Attention({ onNavigate, pendingCount, queueError }: {
-  onNavigate: () => void; pendingCount: number; queueError?: string
-}) {
+function Attention({ onNavigate }: { onNavigate: () => void }) {
   const [feeds, setFeeds] = useState<Record<string, DashboardFeed>>({})
 
   useEffect(() => {
@@ -107,9 +96,9 @@ function Attention({ onNavigate, pendingCount, queueError }: {
     <ul className="dashboard-attention">
       {attentionItems.map(({ key, title, path, icon: Icon, collection }) => {
         const feed = feeds[key]
-        const count = key === 'approvals' ? pendingCount : feed?.records?.filter((record) =>
+        const count = feed?.records?.filter((record) =>
           !['closed', 'resolved', 'completed', 'dismissed'].includes(String(record.status ?? '').toLowerCase())).length
-        const hint = key === 'approvals' ? queueError : !collection ? 'Data source not configured' :
+        const hint = !collection ? 'Data source not configured' :
           feed?.error || (count === undefined ? 'Loading count' : '')
         return <li key={key}><Link to={path} onClick={onNavigate}>
           <Icon size={16} strokeWidth={1.75} aria-hidden="true" /><span>{title}</span>
@@ -149,15 +138,15 @@ function DashboardPeriod({ days, end, directoryFeeds, applications, queueError, 
   const businesses = period('businesses')?.filter(({ published }) => published === true)
   const previousBusinesses = previous('businesses')?.filter(({ published }) => published === true)
   const customers = period('customers')
-  const transactions = period('transactions')?.filter(captured)
+  const transactions = period('transactions')?.filter(completedPurchase)
   const recentTransactions = period('transactions')?.sort((a, b) =>
     (registrationDate(b)?.getTime() ?? 0) - (registrationDate(a)?.getTime() ?? 0)).slice(0, 5)
-  const previousTransactions = previous('transactions')?.filter(captured)
+  const previousTransactions = previous('transactions')?.filter(completedPurchase)
   const savings = (row: DashboardRecord) => amountInRupees(row, ['discountPaise', 'discountAmountPaise'], ['discountAmountInr'])
   const metrics = [
     { label: 'Total businesses', icon: Store, path: '/businesses', feed: 'businesses', value: businesses?.length, previous: previousBusinesses?.length },
     { label: 'Total customers', icon: UsersRound, path: '/customers', feed: 'customers', value: customers?.length, previous: previous('customers')?.length },
-    { label: 'Active memberships', icon: CreditCard, path: '/membership-plans?status=active', feed: 'subscriptions', value: period('subscriptions')?.filter(membershipActive).length, currentOnly: true },
+    { label: 'Active memberships', icon: CreditCard, path: `/customer-memberships?status=active&from=${start.toISOString()}&until=${end.toISOString()}`, feed: 'memberships', value: period('memberships')?.filter(membershipActive).length, currentOnly: true },
     { label: 'Total transactions', icon: Receipt, path: '/transactions', feed: 'transactions', value: transactions?.length, previous: previousTransactions?.length },
     { label: 'Transaction value', icon: Wallet, path: '/transactions', feed: 'transactions', value: sum(transactions, transactionAmount), previous: sum(previousTransactions, transactionAmount), money: true },
     { label: 'Customer savings', icon: BadgePercent, path: '/transactions', feed: 'transactions', value: sum(transactions, savings), previous: sum(previousTransactions, savings), money: true },
@@ -173,7 +162,7 @@ function DashboardPeriod({ days, end, directoryFeeds, applications, queueError, 
     { key: 'approved', title: 'Approved', path: '/businesses?status=approved', color: 'var(--chart-customers)' },
     { key: 'pending', title: 'Pending', path: '/business-approvals', color: '#facc15' },
     { key: 'rejected', title: 'Rejected', path: '/businesses?status=rejected', color: '#af3131' },
-    { key: 'inactive', title: 'Inactive', path: '/businesses?status=inactive', color: 'color-mix(in srgb, var(--navy) 30%, var(--ivory))' },
+    { key: 'inactive', title: 'Inactive', path: '/businesses?status=inactive', color: 'color-mix(in srgb, var(--graphite) 30%, var(--cloud-white))' },
   ].map((status) => ({ ...status, count: businessRecords?.filter((record) =>
     (businessReviewStatus(record) ?? 'inactive') === status.key).length }))
   let offset = 0
@@ -196,7 +185,7 @@ function DashboardPeriod({ days, end, directoryFeeds, applications, queueError, 
     <section className="dashboard-panel dashboard-panel-clickable" aria-labelledby="dashboard-growth"
       onClick={(event) => open(event, '/customers')}>
       <div className="dashboard-panel-heading">
-        <div><h2 id="dashboard-growth"><Link className="dashboard-heading-link" to="/customers" onClick={onNavigate}>Customer activity</Link></h2>
+        <div><h2 id="dashboard-growth"><Link className="dashboard-heading-link" to="/customers" onClick={onNavigate}>Registration trends</Link></h2>
           <p>Customer registrations and published businesses</p></div>
         <div className="growth-key">
           <Link to="/customers" onClick={onNavigate}><i aria-hidden="true" />Customers</Link>
@@ -311,7 +300,9 @@ export default function Dashboard({ onNavigate, applications, queueError }: {
 
   useEffect(() => {
     const businesses = watchRecords('businesses', [], (feed) =>
-      setDirectoryFeeds((current) => ({ ...current, businesses: feed })))
+      setDirectoryFeeds((current) => ({
+        ...current, businesses: { ...feed, records: feed.records?.filter((record) => !isRemovedBusiness(record)) },
+      })))
     const customers = watchCustomers((feed) =>
       setDirectoryFeeds((current) => ({ ...current, customers: feed })))
     return () => { businesses(); customers() }
@@ -330,6 +321,6 @@ export default function Dashboard({ onNavigate, applications, queueError }: {
     </div>
     <DashboardPeriod key={`${days}-${end.getTime()}`} days={days} end={end} directoryFeeds={directoryFeeds}
       applications={applications} queueError={queueError} onNavigate={onNavigate} />
-    <Attention onNavigate={onNavigate} pendingCount={applications.length} queueError={queueError} />
+    <Attention onNavigate={onNavigate} />
   </div>
 }

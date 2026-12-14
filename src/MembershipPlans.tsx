@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, ChevronRight, ListChecks, MapPin, Search, Tags } from 'lucide-react'
+import { ArrowLeft, CircleCheck, CirclePause, Download, WalletCards, ListChecks, MapPin, Search, Tags } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { BusinessRecordLogo } from './BusinessApprovals'
 import { dateOf, recordText } from './services/liveRecords'
 import { watchMembershipPlans } from './services/membershipPlans'
@@ -14,7 +14,7 @@ const pageSize = 10
 const planDateFormat = new Intl.DateTimeFormat('en-IN', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata',
 })
-const priceKeys = ['pricePaise', 'basePricePaise', 'price']
+const priceKeys = ['basePricePaise', 'basePriceInr', 'basePrice', 'pricePaise', 'price']
 
 const discountKeys = ['discountPercent', 'startingDiscountPercent', 'maximumDiscountPercent', 'discountIncreasePercent', 'discountDecreasePercent']
 const loyaltyKeys = [
@@ -23,7 +23,7 @@ const loyaltyKeys = [
 ]
 const detailGroups = [
   { title: 'Plan details', keys: ['title', 'planType', 'description', 'status', 'enabled', 'isActive'] },
-  { title: 'Pricing and billing', keys: ['pricePaise', 'price', 'basePricePaise', 'currency', 'billingPeriod', 'duration', 'validity'] },
+  { title: 'Pricing and billing', keys: [...priceKeys, 'currency', 'billingPeriod', 'duration', 'validity'] },
   { title: 'References and dates', keys: ['id', 'planId', 'razorpayPlanId', 'createdAt', 'updatedAt'] },
 ]
 
@@ -32,7 +32,7 @@ const managedFields = new Set(['name', 'branches', ...discountKeys, ...loyaltyKe
 const planPaymentLabels = {
   active: { badge: 'Active', detail: 'Payment received' },
   inactive: { badge: 'Inactive', detail: 'No completed payment' },
-  checking: { badge: 'Checking payment…', detail: 'Checking payment…' },
+  checking: { badge: 'Checking...', detail: 'Checking...' },
   unavailable: { badge: 'Payment status unavailable', detail: 'Could not check payment' },
 }
 const paymentStatusOrder = { active: 0, inactive: 1, checking: 2, unavailable: 3 }
@@ -113,7 +113,8 @@ function planName({ plan }: BusinessPlan) {
 }
 
 function paymentPrice({ plan }: BusinessPlan) {
-  return formatTransactionAmount(amountInRupees(plan, ['pricePaise', 'basePricePaise'], ['price']), plan.currency)
+  return formatTransactionAmount(amountInRupees(plan, ['basePricePaise'], ['basePriceInr', 'basePrice']) ??
+    amountInRupees(plan, ['pricePaise'], ['price']), plan.currency)
 }
 
 function PlanPaymentStatus({ paymentStatus }: { paymentStatus: BusinessPlan['paymentStatus'] }) {
@@ -150,6 +151,7 @@ function MembershipPlan({ record }: { record: BusinessPlan }) {
         {price && priceKey && <div>
           <dt>{labelFor(priceKey)}</dt><dd className="membership-plan-header-price">{price}</dd>
         </div>}
+        <div><dt>Members</dt><dd>{record.members ?? dash}</dd></div>
         <div><dt>Payment status</dt><dd><PlanPaymentStatus paymentStatus={paymentStatus} /></dd></div>
       </dl>
     </header>
@@ -192,120 +194,134 @@ function MembershipFeedStatus({ feed }: { feed?: MembershipPlanFeed }) {
   return <>
     {[...new Set(feed?.errors)].map((error) => <p key={error} role="alert">Could not load membership plans. {error}</p>)}
     {feed?.paymentError && <p role="alert">Could not check membership payments. {feed.paymentError}</p>}
-    {(!feed || feed.loading) && <p role="status">Loading membership plans…</p>}
+    {feed?.memberError && feed.memberError !== feed.paymentError && <p role="alert">Could not load member counts. {feed.memberError}</p>}
+    {(!feed || feed.loading) && <p role="status">Loading membership plans...</p>}
   </>
 }
 
-function MembershipDirectory({ groups, feed }: { groups: Map<string, BusinessPlans>; feed?: MembershipPlanFeed }) {
+const dash = '\u2014'
+
+function exportPlans(records: BusinessPlan[]) {
+  const rows = [
+    ['Business Name', 'Plan', 'Base Price', 'Members', 'Status'],
+    ...records.map((record) => [
+      record.businessName || record.businessId, planName(record), paymentPrice(record),
+      String(record.members ?? ''), planPaymentLabels[record.paymentStatus].badge,
+    ]),
+  ]
+  const csv = rows.map((row) => row.map((value) => {
+    const safe = /^\s*[=+@-]/.test(value) ? "'" + value : value
+    return '"' + safe.replaceAll('"', '""') + '"'
+  }).join(',')).join('\r\n')
+  const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'membership-plans.csv'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function MembershipDirectory({ feed }: { feed?: MembershipPlanFeed }) {
   const [params, setParams] = useSearchParams()
   const search = params.get('q') ?? ''
   const term = search.trim().toLowerCase()
   const selectedStatus = params.get('status')
   const status = selectedStatus === 'active' || selectedStatus === 'inactive' ? selectedStatus : ''
-  const businessId = params.get('business') ?? ''
-  const businesses = [...groups].sort(([idA, a], [idB, b]) => a.name.localeCompare(b.name) || idA.localeCompare(idB))
-  const searchMatches = businesses.flatMap(([id, group]) => {
-    if (businessId && id !== businessId) return []
-    const businessMatches = group.name.toLowerCase().includes(term)
-    const plans = group.plans.filter((plan) => businessMatches || planName(plan).toLowerCase().includes(term))
-    return plans.length ? [[id, { ...group, plans }] as const] : []
-  })
-  const matches = searchMatches.flatMap(([id, group]) => {
-    const plans = status ? group.plans.filter((plan) => plan.paymentStatus === status) : group.plans
-    return plans.length ? [[id, { ...group, plans }] as const] : []
-  }).sort(([, a], [, b]) => paymentStatusOrder[a.plans[0].paymentStatus] - paymentStatusOrder[b.plans[0].paymentStatus]
-    || a.name.localeCompare(b.name))
-  const checkingPayments = status && searchMatches.some(([, { plans }]) => plans.some((plan) => plan.paymentStatus === 'checking'))
+  const plans = feed?.plans ?? []
+  const matches = plans.filter((record) =>
+    (!status || record.paymentStatus === status) &&
+    [record.businessName, record.businessId, planName(record)].some((value) => value.toLowerCase().includes(term)))
+    .sort((a, b) => a.businessName.localeCompare(b.businessName) || a.businessId.localeCompare(b.businessId) ||
+      planName(a).localeCompare(planName(b)) || a.plan.id.localeCompare(b.plan.id))
+  const pending = !feed || feed.loading
+  const incomplete = pending || Boolean(feed.errors.length)
+  const checking = plans.some((plan) => plan.paymentStatus === 'checking')
+  const unknown = incomplete || checking || plans.some((plan) => plan.paymentStatus === 'unavailable')
+  const summary = [
+    { label: 'Total Plans', icon: WalletCards, value: incomplete ? dash : plans.length },
+    { label: 'Active Plans', icon: CircleCheck, value: unknown ? dash : plans.filter((plan) => plan.paymentStatus === 'active').length },
+    { label: 'Inactive Plans', icon: CirclePause, value: unknown ? dash : plans.filter((plan) => plan.paymentStatus === 'inactive').length },
+  ]
   const pageCount = Math.max(1, Math.ceil(matches.length / pageSize))
   const requestedPage = Number(params.get('page') ?? '1')
   const page = Number.isSafeInteger(requestedPage) ? Math.min(Math.max(1, requestedPage), pageCount) : 1
   const offset = (page - 1) * pageSize
 
-  function setFilter(key: 'q' | 'status' | 'business', value: string) {
+  function setFilter(key: 'q' | 'status' | 'page', value: string) {
     const next = new URLSearchParams(params)
     if (value) next.set(key, value)
     else next.delete(key)
-    next.delete('page')
-    setParams(next, { replace: true })
+    if (key !== 'page') next.delete('page')
+    setParams(next, { replace: key !== 'page' })
   }
 
-  function setPage(nextPage: number) {
-    const next = new URLSearchParams(params)
-    if (nextPage > 1) next.set('page', String(nextPage))
-    else next.delete('page')
-    setParams(next)
-  }
-
-  return <section className="admin-section business-section businesses-directory">
-    <h1>Membership plans</h1>
-    <div className="businesses-controls">
-      <label className="businesses-search">
-        <span>Search membership plans</span>
-        <span className="businesses-search-input"><Search size={16} aria-hidden="true" />
-          <input type="search" value={search} placeholder="Search by business or plan"
-            onChange={(event) => setFilter('q', event.target.value)} />
-        </span>
-      </label>
-      <label>
-        <span>Payment status</span>
-        <select value={status} onChange={(event) => setFilter('status', event.target.value)}>
+  return <section className="business-section membership-directory" aria-label="Membership monitoring">
+    <dl className="plan-metrics">
+      {summary.map(({ label, icon: Icon, value }) => <div key={label}>
+        <dt><Icon size={18} aria-hidden="true" />{label}</dt><dd>{value}</dd>
+      </div>)}
+    </dl>
+    <section className="admin-section">
+      <div className="businesses-controls">
+        <label className="businesses-search">
+          <span className="businesses-search-input"><Search size={17} aria-hidden="true" />
+            <input type="search" value={search} aria-label="Search businesses or plans" placeholder="Search by business or plan"
+              onChange={(event) => setFilter('q', event.target.value)} />
+          </span>
+        </label>
+        <select aria-label="Filter by status" value={status} onChange={(event) => setFilter('status', event.target.value)}>
           <option value="">All statuses</option>
           <option value="active">Active</option>
           <option value="inactive">Inactive</option>
         </select>
-      </label>
-      <label>
-        <span>Business</span>
-        <select value={businessId} onChange={(event) => setFilter('business', event.target.value)}>
-          <option value="">All businesses</option>
-          {businessId && !groups.has(businessId) && <option value={businessId}>Selected business</option>}
-          {businesses.map(([id, { name }]) => <option key={id} value={id}>{name}</option>)}
-        </select>
-      </label>
-    </div>
-    <MembershipFeedStatus feed={feed} />
-    {matches.length > 0 ? <>
-      <div className="businesses-table-wrap">
-        <table className="businesses-table membership-table" aria-label="Business membership plans">
-          <thead><tr>
-            <th scope="col">Logo</th><th scope="col">Business name</th>
-            <th scope="col">Plans</th><th scope="col" aria-label="Open membership details" />
-          </tr></thead>
-          <tbody>{matches.slice(offset, offset + pageSize).map(([id, { name, business, plans }]) => <tr key={id}>
-            <td className="businesses-logo-cell"><BusinessRecordLogo business={business} fallback={plans[0].plan} name={name} showPlaceholder /></td>
-            <td><Link className="businesses-row-link" to={{
-              pathname: `/membership-plans/${encodeURIComponent(id)}`, search: params.toString(),
-            }}>{name}</Link></td>
-            <td><ul className="membership-table-plans">
-              {plans.map((record) => <li key={record.plan.id}>
-                <span>{planName(record)}</span>
-                <span className="membership-plan-price">{paymentPrice(record)}</span>
-                <PlanPaymentStatus paymentStatus={record.paymentStatus} />
-              </li>)}
-            </ul></td>
-            <td className="businesses-chevron"><ChevronRight size={17} aria-hidden="true" /></td>
-          </tr>)}</tbody>
-        </table>
+        <button className="plan-export" type="button" disabled={unknown || !matches.length || matches.some((row) => row.members === undefined)}
+          onClick={() => exportPlans(matches)}><Download size={16} aria-hidden="true" />Export</button>
       </div>
-      <nav className="businesses-pagination" aria-label="Membership plan pages">
-        <span role="status">Showing {offset + 1}–{Math.min(offset + pageSize, matches.length)} of {matches.length} businesses</span>
-        <div>
-          <button type="button" className="approval-cancel" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
-          <span>Page {page} of {pageCount}</span>
-          <button type="button" className="approval-cancel" disabled={page === pageCount} onClick={() => setPage(page + 1)}>Next</button>
+      <MembershipFeedStatus feed={feed} />
+      {matches.length > 0 ? <>
+        <div className="businesses-table-wrap">
+          <table className="businesses-table membership-table" aria-label="Business membership plans">
+            <thead><tr>{['Business Name', 'Base Price', 'Members', 'Status'].map((heading) =>
+              <th key={heading} scope="col">{heading}</th>)}</tr></thead>
+            <tbody>{matches.slice(offset, offset + pageSize).map((record) => {
+              const name = record.businessName || record.businessId
+              return <tr key={JSON.stringify([record.businessId, record.plan.id])}>
+                <td><div className="plan-identity">
+                  <BusinessRecordLogo business={record.business} fallback={record.plan} name={name} showPlaceholder />
+                  <Link className="businesses-row-link"
+                    to={{ pathname: '/membership-plans/' + encodeURIComponent(record.businessId), search: params.toString() }}
+                    state={{ planId: record.plan.id }}>
+                    <strong>{name}</strong><small>{planName(record)}</small>
+                  </Link>
+                </div></td>
+                <td>{paymentPrice(record) || dash}</td>
+                <td>{record.members ?? dash}</td>
+                <td><PlanPaymentStatus paymentStatus={record.paymentStatus} /></td>
+              </tr>
+            })}</tbody>
+          </table>
         </div>
-      </nav>
-    </> : checkingPayments ? <p role="status">Checking membership payments…</p>
-      : feed && !feed.loading && !feed.errors.length && !(status && feed.paymentError) &&
-        <p>{groups.size ? 'No membership plans match the current filters.' : 'No membership plans recorded.'}</p>}
+        <nav className="businesses-pagination" aria-label="Membership plan pages">
+          <span role="status">Showing {offset + 1}&ndash;{Math.min(offset + pageSize, matches.length)} of {matches.length} plans</span>
+          {pageCount > 1 && <div>
+            <button type="button" className="approval-cancel" disabled={page === 1} onClick={() => setFilter('page', String(page - 1))}>Previous</button>
+            <span>Page {page} of {pageCount}</span>
+            <button type="button" className="approval-cancel" disabled={page === pageCount} onClick={() => setFilter('page', String(page + 1))}>Next</button>
+          </div>}
+        </nav>
+      </> : checking && status ? <p role="status">Checking plan status...</p>
+        : !incomplete && !(status && unknown) && <p>{plans.length ? 'No plans match these filters.' : 'No membership plans recorded.'}</p>}
+    </section>
   </section>
 }
 
 function MembershipDetails({ group, feed }: { group?: BusinessPlans; feed?: MembershipPlanFeed }) {
   const [params] = useSearchParams()
+  const { state } = useLocation()
+  const plans = [...(group?.plans ?? [])].sort((a, b) => Number(b.plan.id === state?.planId) - Number(a.plan.id === state?.planId))
   return <section className="admin-section business-section membership-detail-page">
     <Link className="businesses-back-link" to={{ pathname: '/membership-plans', search: params.toString() }}>
-      <ArrowLeft size={16} aria-hidden="true" /> Back to membership plans
+      <ArrowLeft size={16} aria-hidden="true" /> Back to Membership monitoring
     </Link>
     <header className="business-detail-header membership-detail-heading">
       {group && <BusinessRecordLogo business={group.business} fallback={group.plans[0].plan} name={group.name} showPlaceholder />}
@@ -316,7 +332,7 @@ function MembershipDetails({ group, feed }: { group?: BusinessPlans; feed?: Memb
     </header>
     <MembershipFeedStatus feed={feed} />
     {group ? <div className="membership-detail-plans">
-      {group.plans.map((record) => <MembershipPlan key={record.plan.id} record={record} />)}
+      {plans.map((record) => <MembershipPlan key={record.plan.id} record={record} />)}
     </div> : feed && !feed.loading && !feed.errors.length && <p>No membership plans found for this business.</p>}
   </section>
 }
@@ -328,5 +344,5 @@ export function MembershipPlans() {
 
   const groups = groupBusinessPlans(feed?.plans ?? [])
   return businessId ? <MembershipDetails group={groups.get(businessId)} feed={feed} />
-    : <MembershipDirectory groups={groups} feed={feed} />
+    : <MembershipDirectory feed={feed} />
 }

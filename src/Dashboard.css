@@ -185,7 +185,7 @@
 .dashboard-filter { border-color: var(--border); border-radius: 999px; }
 .dashboard-metrics, .dashboard-panel { border-color: var(--border); border-radius: 20px; }
 .dashboard-kpis { gap: 16px; border: 0; background: transparent; }
-.dashboard-kpis .dashboard-metric { border: 1px solid var(--border); border-radius: 20px; min-height: 118px; }
+.dashboard-kpis .dashboard-metric { border: 1px solid var(--border); border-radius: 20px; min-height: 118px; background: var(--surface); }
 .dashboard-kpis .dashboard-metric:first-child {
   background: linear-gradient(135deg, var(--accent-soft), var(--surface) 90%);
   border-color: var(--accent-border);

@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { watchCustomerProfile } from './services/customerProfiles'
 import { dateOf, recordText, watchRecords } from './services/liveRecords'
 import type { LiveFeed, LiveRecord } from './services/liveRecords'
-import { amountInRupees, formatTransactionAmount, transactionAmount, transactionDate, transactionDetailsLocation, transactionPaymentStatus, transactionText } from './services/transactions'
+import { amountInRupees, formatTransactionAmount, transactionAmount, transactionDate, transactionDetailsLocation, transactionFields, transactionPaymentStatus, transactionText } from './services/transactions'
 import './Businesses.css'
 import './Transactions.css'
 
@@ -26,11 +26,6 @@ function timestamp(value: unknown) {
 
 function transactionReference(record: LiveRecord) {
   return recordText(record, 'transactionId', 'receiptId', 'receiptNumber') || record.id
-}
-
-function transactionFields(record: LiveRecord): LiveRecord {
-  const { details } = record
-  return details && typeof details === 'object' && !Array.isArray(details) ? { ...details, ...record } : record
 }
 
 function customerName(record: LiveRecord) {
@@ -200,6 +195,7 @@ function TransactionDetails({ record }: { record: LiveRecord }) {
         <DetailsSection title="References" fields={[
           ['Transaction ID', reference],
           ['Receipt', receipt !== reference ? receipt : undefined],
+          ['Membership ID', recordText(record, 'membershipId')],
           ['Payment ID', recordText(record, 'razorpayPaymentId', 'gatewayPaymentId', 'paymentId')],
           ['Order ID', recordText(record, 'razorpayOrderId', 'gatewayOrderId', 'orderId')],
           ['QR code ID', recordText(record, 'razorpayQrCodeId')],

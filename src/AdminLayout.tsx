@@ -8,7 +8,7 @@ import { pages } from './adminPages'
 import type { AdminPage } from './adminPages'
 import { BusinessApprovals } from './BusinessApprovals'
 import { Businesses } from './Businesses'
-import { Customers } from './Customers'
+import { CustomerMemberships, Customers } from './Customers'
 import { Transactions } from './Transactions'
 import { MembershipPlans } from './MembershipPlans'
 import { SupportQueries } from './SupportQueries'
@@ -118,15 +118,13 @@ export function AdminLayout({ page, email, fullName, applications, queueError, o
               : page.path === '/customers' ? <Customers />
                 : page.path === '/activity-logs' ? <ActivityLogs />
                   : page.path === '/membership-plans' ? <MembershipPlans />
+                  : page.path === '/customer-memberships' ? <CustomerMemberships />
                     : page.path === '/transactions' ? <Transactions />
                       : <section className={isBusinessPage ? 'admin-section business-section' : 'admin-section'}>
               <div className="section-icon"><page.icon size={23} aria-hidden="true" /></div>
               <h1>{page.title}</h1>
               {page.path === '/business-approvals'
-                ? <>
-                  {queueError && <p role="alert">Could not refresh business approvals. {queueError}</p>}
-                  <BusinessApprovals applications={applications} onReviewed={onReviewed} />
-                </>
+                ? <BusinessApprovals applications={applications} queueError={queueError} onReviewed={onReviewed} />
                 : page.path === '/customer-queries' ? <SupportQueries key="customer" kind="customer" />
                   : page.path === '/business-queries' ? <SupportQueries key="business" kind="business" />
                     : <p>This section is not connected yet.</p>}

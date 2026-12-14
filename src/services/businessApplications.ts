@@ -1,7 +1,7 @@
 ﻿import { FirebaseError } from 'firebase/app'
 import { httpsCallable } from 'firebase/functions'
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore'
-import type { DocumentSnapshot } from 'firebase/firestore'
+import type { DocumentSnapshot, QueryDocumentSnapshot } from 'firebase/firestore'
 import { auth, db, functions } from './firebase'
 
 export type BusinessApplication = {
@@ -37,6 +37,9 @@ function isBankReviewSummary(item: unknown): item is BankReviewSummary {
 export async function loadBusinessBankReviews(): Promise<BankReviewSummary[]> {
   const { data } = await listBankReviews({})
   const response = data && typeof data === 'object' ? data as Record<string, unknown> : undefined
+  if (response?.ok === false || response?.success === false) {
+    throw new Error('Firebase reported that it could not load the bank verification queue.')
+  }
   const reviews = Array.isArray(data) ? data : response?.reviews ?? response?.bankReviews ?? response?.requests
   if (!Array.isArray(reviews) || !reviews.every(isBankReviewSummary)) {
     throw new Error('listBusinessBankReviews returned an unexpected response.')
@@ -46,7 +49,45 @@ export async function loadBusinessBankReviews(): Promise<BankReviewSummary[]> {
 
 export type ReviewDecision = 'approved' | 'rejected'
 
-const loadBankReview = httpsCallable<BankReviewKey, unknown>(functions, 'loadBusinessBankReview')
+const loadBankReview = httpsCallable<{ businessId: string; reference?: string }, unknown>(functions, 'loadBusinessBankReview')
+
+export type ApprovedBankSummary = {
+  upiId?: string
+  bankName?: string
+  accountHolderName?: string
+  ifsc?: string
+  last4?: string
+}
+
+export async function loadApprovedBankSummary(businessId: string): Promise<ApprovedBankSummary | undefined> {
+  const { data } = await loadBankReview({ businessId })
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('Firebase did not return a bank review.')
+  }
+  const response = data as Record<string, unknown>
+  if (response.businessId != null && response.businessId !== businessId) {
+    throw new Error('Firebase returned details for a different business.')
+  }
+  if (response.success === false) throw new Error('Firebase could not load the approved bank details.')
+  const summary = response.accountSummary
+  if (summary == null) return undefined
+  if (typeof summary !== 'object' || Array.isArray(summary)) throw new Error('Invalid bank summary.')
+  function text(...keys: string[]) {
+    for (const key of keys) {
+      const value = (summary as Record<string, unknown>)[key]
+      if (typeof value === 'string' && value.trim()) return value.trim()
+    }
+  }
+  const ending = text('accountLast4', 'accountNumberLast4', 'bankAccountLast4', 'last4', 'lastFourDigits')
+  const saved = {
+    upiId: text('upiId', 'upi', 'vpa', 'upiAddress'),
+    bankName: text('bankName', 'bank'),
+    accountHolderName: text('accountHolderName', 'bankAccountHolderName', 'beneficiaryName', 'holderName'),
+    ifsc: text('ifsc', 'ifscCode', 'bankIfscCode'),
+    last4: ending && /^\d{4}$/.test(ending) ? ending : undefined,
+  }
+  return Object.values(saved).some(Boolean) ? saved : undefined
+}
 
 export async function loadBusinessBankReview({ businessId, reference }: BankReviewKey): Promise<Record<string, unknown>> {
   const { data } = await loadBankReview({ businessId, reference })
@@ -98,10 +139,10 @@ export async function submitBusinessReview(businessId: string, decision: ReviewD
   }
 }
 
-export function watchBusinessRecord(businessId: string, update: (data: Record<string, unknown>) => void, fail: (error: string) => void) {
+export function watchBusinessRecord(businessId: string, update: (data: Record<string, unknown>, snapshot: QueryDocumentSnapshot) => void, fail: (error: string) => void) {
   return onSnapshot(doc(db, 'businesses', businessId), { includeMetadataChanges: true }, (snapshot) => {
     if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return
-    if (snapshot.exists()) update(snapshot.data())
+    if (snapshot.exists()) update(snapshot.data(), snapshot)
     else fail('The Firestore business record was not found.')
   }, (error) => fail(firebaseError(error)))
 }
@@ -283,8 +324,14 @@ export function businessReviewStatus(business: Record<string, unknown>) {
   return undefined
 }
 
+export function isRemovedBusiness(business: Record<string, unknown>) {
+  return Boolean(business.deletedAt || business.removedAt || business.deleted === true || business.removed === true ||
+    business.isDeleted === true || business.isRemoved === true ||
+    [business.status, business.approvalStatus].some((status) => /^(removed|deleted|archived)$/i.test(String(status).trim())))
+}
+
 export function isReviewedBusiness(business: Record<string, unknown>) {
-  return business.published === true || businessReviewStatus(business) === 'rejected'
+  return !isRemovedBusiness(business) && (business.published === true || businessReviewStatus(business) === 'rejected')
 }
 
 export type ReviewedBusinessRecord = BusinessApplication & { businessId: string }
@@ -338,7 +385,7 @@ export async function loadBusinessApplications() {
   }
   return data.applications.filter((business) => {
     const status = businessReviewStatus(business)
-    return status === 'pending' || status === undefined
+    return !isRemovedBusiness(business) && (status === 'pending' || status === undefined)
   })
 }
 

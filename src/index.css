@@ -1,24 +1,25 @@
 ﻿:root {
   font-family: Inter, 'Segoe UI', sans-serif;
   color: var(--heading);
-  background: var(--surface);
+  background: var(--portal-background);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --ivory: #F8F7F4;
-  --navy: #172554;
-  --lavender: #B8A5F5;
-  --surface: #FFFEFC;
-  --heading: var(--navy);
-  --primary: #60478F;
-  --primary-hover: #4F377E;
-  --muted: color-mix(in srgb, var(--navy) 72%, var(--ivory));
-  --border: color-mix(in srgb, var(--navy) 12%, var(--surface));
-  --accent-soft: color-mix(in srgb, var(--lavender) 22%, var(--surface));
-  --accent-border: color-mix(in srgb, var(--lavender) 46%, var(--surface));
-  --portal-background: var(--ivory);
-  --chart-customers: #9576CC;
-  --chart-businesses: #6482AA;
+  --cloud-white: #F7F8FA;
+  --graphite: #222222;
+  --accent: #CBEA7B;
+  --surface: #FFFFFF;
+  --heading: var(--graphite);
+  --primary: var(--graphite);
+  --primary-hover: color-mix(in srgb, var(--graphite) 80%, black);
+  --muted: color-mix(in srgb, var(--graphite) 72%, var(--cloud-white));
+  --border: color-mix(in srgb, var(--graphite) 12%, var(--surface));
+  --accent-hover: color-mix(in srgb, var(--accent) 90%, var(--graphite));
+  --accent-soft: color-mix(in srgb, var(--accent) 23%, var(--surface));
+  --accent-border: color-mix(in srgb, var(--accent) 75%, var(--graphite));
+  --portal-background: var(--cloud-white);
+  --chart-customers: color-mix(in srgb, var(--accent) 56%, var(--graphite));
+  --chart-businesses: var(--graphite);
 }
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-width: 280px; }

@@ -3,8 +3,9 @@ import type { ReactNode } from 'react'
 import { Check, ClipboardList, ExternalLink, FileText, Landmark } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { auth } from './services/firebase'
-import { businessReviewStatus, firebaseError, loadBusinessBankReview, loadBusinessBankReviews, readBusinessFileMetadata, requestKycDocument, requestKycDocumentUrl, resolveBusinessFileUrl, submitBusinessBankReview, submitBusinessReview, watchBusinessPaymentVerification, watchBusinessRecord, watchSubmittedBusinessDetails } from './services/businessApplications'
-import type { BankReviewSummary, BusinessApplication, ReviewDecision, SubmittedBusinessDetails } from './services/businessApplications'
+import { dateOf, matchesRegistration, registrationKey } from './services/liveRecords'
+import { businessReviewStatus, firebaseError, loadApprovedBankSummary, loadBusinessBankReview, loadBusinessBankReviews, readBusinessFileMetadata, requestKycDocument, requestKycDocumentUrl, resolveBusinessFileUrl, submitBusinessBankReview, submitBusinessReview, watchBusinessPaymentVerification, watchBusinessRecord, watchSubmittedBusinessDetails } from './services/businessApplications'
+import type { ApprovedBankSummary, BankReviewSummary, BusinessApplication, ReviewDecision, SubmittedBusinessDetails } from './services/businessApplications'
 
 const logoFields = /^(?:(?:business)?logo(?:image)?|(?:business)?image)(?:uri|url|path|storagepath|downloadurl)?$/i
 const businessEmailKeys = ['businessEmail', 'businessEmailAddress'] as const
@@ -548,14 +549,15 @@ function RegistrationDetails({ application }: { application: BusinessApplication
   </dl>
 }
 
-function KycFields({ fields, values }: {
+function KycFields({ fields, values, showMissing = false }: {
   fields: readonly (readonly [string, ...string[]])[]
   values?: Record<string, unknown>
+  showMissing?: boolean
 }) {
   return <dl className="approval-details">
     {fields.map(([label, ...keys]) => {
       const value = detailValue(getField(values, ...keys))
-      return value ? <div key={label}><dt>{label}</dt><dd>{value}</dd></div> : null
+      return value || showMissing ? <div key={label}><dt>{label}</dt><dd>{value || 'Not provided'}</dd></div> : null
     })}
   </dl>
 }
@@ -608,88 +610,59 @@ function KycDetails({ application, reviewingApplication }: { application: Busine
   </>
 }
 
-const paymentVerificationFields = [
-  ['Verification status', 'status'],
-  ['Reviewed at', 'reviewedAt'],
+const approvedBankFields = [
+  ['UPI ID', 'upiId'],
   ['Bank name', 'bankName'],
-  ['Account holder', 'accountHolderName'],
-  ['Account number', 'accountNumber'],
-  ['Account number ending', 'accountEnding'],
+  ['Account holder name', 'accountHolderName'],
   ['IFSC', 'ifsc'],
+  ['Account number ending', 'last4'],
 ] as const
+
+function ApprovedBankDetails({ businessId }: { businessId: string }) {
+  const [result, setResult] = useState<{ summary?: ApprovedBankSummary; error?: string }>()
+  useEffect(() => {
+    let active = true
+    void loadApprovedBankSummary(businessId).then((summary) => {
+      if (active) setResult({ summary })
+    }).catch((error) => {
+      if (active) setResult({ error: firebaseError(error) })
+    })
+    return () => { active = false }
+  }, [businessId])
+
+  if (!result) return <p role="status">Loading bank details...</p>
+  if (result.error) return <p role="alert">Could not load approved bank details. {result.error}</p>
+  if (!result.summary) return <p>No bank details were saved for this approval</p>
+  return <KycFields fields={approvedBankFields} values={result.summary} showMissing />
+}
 
 const bankReviewStatusKeys = [
   'bankReviewStatus', 'bankVerificationStatus', 'bankAccountStatus', 'reviewStatus', 'verificationStatus', 'status', 'decision',
 ]
-const bankReviewReferenceKeys = [
-  'approvedReference', 'verifiedReference', 'bankReviewReference', 'bankVerificationReference', 'reviewReference', 'reference',
-]
 
-function isApprovedBankStatus(status: string) {
-  return ['approved', 'verified'].includes(fieldKey(status))
-}
-
-function PaymentVerification({ payment, businessId, savedBank }: {
-  payment: Record<string, unknown>; businessId?: string; savedBank?: Record<string, unknown>
+function PaymentVerification({ payment, application }: {
+  payment: Record<string, unknown>; application: BusinessApplication
 }) {
+  const { businessId } = application
   const bankSources = [...containers(payment, 'bankVerification', 'bankReview', 'bankAccountVerification', 'bankAccountReview', 'bank'), payment]
   const bankField = (...keys: string[]) => bankSources.map((source) => getField(source, ...keys)).find(hasValue)
   const status = displayValue(bankField(...bankReviewStatusKeys))
   const verified = bankField('bankVerified', 'isBankVerified', 'bankAccountVerified', 'verified')
   const reviewedAt = bankField('bankReviewedAt', 'bankVerifiedAt', 'reviewedAt', 'verifiedAt', 'approvedAt', 'decidedAt')
-  const approved = status ? isApprovedBankStatus(status)
+  if (!matchesRegistration(application, displayValue(bankField('registrationRevision')), dateOf(reviewedAt))) {
+    return <p>No bank verification record found for this registration.</p>
+  }
+  const approved = status ? ['approved', 'verified'].includes(fieldKey(status))
     : verified === true || (verified !== false && hasValue(bankField('approvedAt', 'bankVerifiedAt', 'verifiedAt')))
-  const referenceValue = bankReviewReferenceKeys
-    .map((key) => bankField(key)).find((value) => typeof value === 'string' && value.trim())
-  const reference = approved && typeof referenceValue === 'string' && referenceValue.trim() ? referenceValue : undefined
-  const accountKey = businessId && reference ? JSON.stringify([businessId, reference]) : undefined
-  const [loadedAccount, setLoadedAccount] = useState<{ key: string; account?: Record<string, unknown>; error?: string }>()
-
-  useEffect(() => {
-    if (!accountKey || !businessId || !reference) return
-    let active = true
-    void loadBusinessBankReview({ businessId, reference }).then((account) => {
-      if (active) setLoadedAccount({ key: accountKey, account })
-    }).catch((error) => {
-      if (active) setLoadedAccount({ key: accountKey, error: firebaseError(error) })
-    })
-    return () => { active = false }
-  }, [accountKey, businessId, reference])
-
-  const result = loadedAccount?.key === accountKey ? loadedAccount : undefined
-  const savedReference = getField(savedBank, ...bankReviewReferenceKeys)
-  const linkedBank = reference && savedReference === reference ? savedBank : undefined
-  const accountSources = [result?.account, linkedBank, ...bankSources].filter(record).flatMap((source) =>
-    [...containers(source, 'account', 'bankAccount', 'bankDetails', 'accountDetails'), source]
-      .filter((account) => {
-        const accountReference = getField(account, ...bankReviewReferenceKeys) ?? getField(source, ...bankReviewReferenceKeys)
-        return !reference || !hasValue(accountReference) || accountReference === reference
-      }))
-  const accountText = (...keys: string[]) => accountSources.map((source) => displayValue(getField(source, ...keys))).find(Boolean)
-  const ending = accountText('accountLast4', 'accountNumberLast4', 'bankAccountLast4', 'last4')
-  const masked = accountText('maskedAccountNumber', 'accountNumberMasked')
-  const accountEnding = ending && /^\d{4}$/.test(ending) ? ending : /[*•xX-]\s*(\d{4})$/.exec(masked ?? '')?.[1]
-  const accountNumber = approved ? accountText('accountNumber', 'bankAccountNumber', 'accountNo') : undefined
-  const bankName = accountText('bankName')
-  const accountHolderName = accountText('accountHolderName', 'bankAccountHolderName', 'beneficiaryName')
-  const ifsc = accountText('ifsc', 'ifscCode', 'bankIfscCode')
-  const loading = Boolean(accountKey && !result)
-  const missing = loading ? 'Loading…' : 'Not available'
   return <>
-    <KycFields fields={paymentVerificationFields} values={{
+    <KycFields fields={[['Verification status', 'status'], ['Reviewed at', 'reviewedAt']]} values={{
       status: status ? fieldLabel(status)
         : approved ? 'Approved' : verified === false ? 'Not verified' : 'Status not recorded',
       reviewedAt,
-      bankName: bankName || missing,
-      accountHolderName: accountHolderName || missing,
-      accountNumber,
-      accountEnding: accountNumber ? undefined : accountEnding || missing,
-      ifsc: ifsc || missing,
     }} />
-    {!loading && approved && (!bankName || !accountHolderName || !accountNumber || !ifsc) &&
-      <p>{result?.error && !result.error.startsWith('functions/not-found:')
-        ? `Could not retrieve the approved account details. ${result.error}`
-        : 'Firebase has the approval result, but some account details are unavailable for this approved review.'}</p>}
+    {approved && businessId && <ApprovedBankDetails
+      key={JSON.stringify([businessId, payment.registrationRevision, dateOf(payment.updatedAt)?.getTime()])}
+      businessId={businessId} />}
   </>
 }
 
@@ -737,11 +710,20 @@ export function BusinessRecordDetails({ application, reviewingApplication = fals
   const [loaded, setLoaded] = useState<{ key: string; details: SubmittedBusinessDetails }>()
   const [storedPayment, setStoredPayment] = useState<{ businessId: string; payment?: Record<string, unknown>; error?: string }>()
   const detailsKey = JSON.stringify([businessId, registrationRevision])
-  const submitted = loaded?.key === detailsKey ? loaded.details : undefined
+  const submitted = loaded?.key === detailsKey ? { ...loaded.details } : undefined
+  if (submitted) {
+    for (const key of ['response', 'registration', 'details', 'application', 'kyc', 'bank'] as const) {
+      const source = submitted[key]
+      if (!source) continue
+      const revision = displayValue(source.registrationRevision)
+      if (!matchesRegistration(application, revision, dateOf(source.createdAt))) delete submitted[key]
+    }
+  }
   const detailsLoading = Boolean(businessId && (!submitted || submitted.loading))
   const paymentResult = storedPayment?.businessId === businessId ? storedPayment : undefined
-  const showLegacyBankDetails = !reviewingApplication &&
-    (!businessId || Boolean(paymentResult && !paymentResult.payment && !paymentResult.error))
+  const missingPayment = paymentResult && !paymentResult.payment && !paymentResult.error
+  const approvedWithoutPayment = missingPayment && businessId && businessReviewStatus(application) === 'approved'
+  const showLegacyBankDetails = !reviewingApplication && !approvedWithoutPayment && (!businessId || missingPayment)
 
   useEffect(() => {
     if (!businessId) return
@@ -813,7 +795,9 @@ export function BusinessRecordDetails({ application, reviewingApplication = fals
 
   return <BusinessDetailSections panels={{
     registration,
-    bank: showLegacyBankDetails ? <>
+    bank: approvedWithoutPayment && businessId ? <section className="approval-group">
+      <ApprovedBankDetails key={businessId} businessId={businessId} />
+    </section> : showLegacyBankDetails ? <>
       <p className="business-detail-status">No bank verification record found.</p>
       {(hasBank || bankLoadError || !hasPendingBank) && <section className="approval-group">
         <h4>Bank details</h4>
@@ -826,7 +810,7 @@ export function BusinessRecordDetails({ application, reviewingApplication = fals
         <KycFields fields={bankFields} values={pending} />
       </section>}
     </> : <section className="approval-group">
-      {paymentResult?.payment ? <PaymentVerification payment={paymentResult.payment} businessId={businessId} savedBank={submitted?.bank} />
+      {paymentResult?.payment ? <PaymentVerification payment={paymentResult.payment} application={application} />
         : paymentResult?.error ? <p role="alert">Could not load bank verification. {paymentResult.error}</p>
           : <p role="status">Loading bank verification…</p>}
     </section>,
@@ -855,7 +839,10 @@ function ApprovalCard({ application, onReviewed }: {
     return watchBusinessRecord(businessId, (data) => {
       setRecord(data)
       setRecordError('')
-    }, setRecordError)
+    }, (message) => {
+      setRecord(undefined)
+      setRecordError(message)
+    })
   }, [businessId])
 
   const details: BusinessApplication = {
@@ -950,7 +937,7 @@ function bankReviewDetails(account: Record<string, unknown>) {
 }
 
 function bankReviewStatus(request: Record<string, unknown>) {
-  return displayValue(getField(request, 'bankReviewStatus', 'bankVerificationStatus', 'reviewStatus', 'status'))
+  return displayValue(getField(request, 'bankReviewStatus', 'bankVerificationStatus', 'bankAccountStatus', 'reviewStatus'))
 }
 
 function BankVerificationCard({ request, onDecision }: {
@@ -961,29 +948,26 @@ function BankVerificationCard({ request, onDecision }: {
   const [showRejection, setShowRejection] = useState(false)
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
-  const [details, setDetails] = useState<Record<string, unknown>>()
-  const [detailsLoading, setDetailsLoading] = useState(false)
-  const [detailsError, setDetailsError] = useState('')
+  const [detailsAttempt, setDetailsAttempt] = useState(0)
+  const [detailsResult, setDetailsResult] = useState<{ attempt: number; account?: Record<string, unknown>; error?: string }>()
   const { businessId, reference } = request
   const name = request.businessName.trim() || businessId
   const status = saved || bankReviewStatus(request) || 'Pending'
   const submitted = detailValue(getField(request, 'submittedAt', 'createdAt'))
+  const result = detailsResult?.attempt === detailsAttempt ? detailsResult : undefined
+  const details = result?.account
   const { values, extra } = details ? bankReviewDetails(details) : { values: {}, extra: [] }
   const hasDetails = Object.keys(values).length > 0 || extra.length > 0
 
-  async function viewDetails() {
-    if (detailsLoading || saving || saved) return
-    setDetailsLoading(true)
-    setDetailsError('')
-    setDetails(undefined)
-    try {
-      setDetails(await loadBusinessBankReview({ businessId, reference }))
-    } catch (failure) {
-      setDetailsError(firebaseError(failure))
-    } finally {
-      setDetailsLoading(false)
-    }
-  }
+  useEffect(() => {
+    let active = true
+    void loadBusinessBankReview({ businessId, reference }).then((account) => {
+      if (active) setDetailsResult({ attempt: detailsAttempt, account })
+    }).catch((failure) => {
+      if (active) setDetailsResult({ attempt: detailsAttempt, error: firebaseError(failure) })
+    })
+    return () => { active = false }
+  }, [businessId, reference, detailsAttempt])
 
   async function decide(decision: ReviewDecision) {
     if (saving || saved || (decision === 'approved' && !hasDetails) || (decision === 'rejected' && !reason.trim())) return
@@ -1016,20 +1000,23 @@ function BankVerificationCard({ request, onDecision }: {
     </div>
     <div className="approval-groups">
       <section className="approval-group">
-        <h4>Submitted bank details</h4>
-        {Object.keys(values).length > 0 && <KycFields fields={bankReviewFields} values={values} />}
-        {extra.length > 0 && <dl className="approval-details">
-          {extra.map(([key, { label, value }]) => <div key={key}><dt>{label}</dt><dd>{value}</dd></div>)}
-        </dl>}
-        {detailsLoading && <p role="status">Loading bank details…</p>}
-        {detailsError && <p role="alert">Could not load bank details. {detailsError}</p>}
-        {details && !hasDetails && <p>Firebase returned no bank details for this request.</p>}
+        {saved === 'approved' ? <ApprovedBankDetails businessId={businessId} /> : <>
+          <h4>Submitted bank details</h4>
+          {details && <KycFields fields={bankReviewFields.filter(([, key], index) =>
+            index < bankFields.length || Object.hasOwn(values, key)
+          )} values={values} showMissing />}
+          {extra.length > 0 && <dl className="approval-details">
+            {extra.map(([key, { label, value }]) => <div key={key}><dt>{label}</dt><dd>{value}</dd></div>)}
+          </dl>}
+          {!result && <p role="status">Loading bank details…</p>}
+          {result?.error && <p role="alert">Could not load bank details. {result.error}</p>}
+        </>}
       </section>
     </div>
     <div className="approval-actions">
       {error && <p role="alert">{error}</p>}
-      {!saved && !hasDetails && <button type="button" className="approval-cancel" disabled={detailsLoading || Boolean(saving)}
-        onClick={() => void viewDetails()}>View bank details</button>}
+      {!saved && result && !hasDetails && <button type="button" className="approval-cancel" disabled={Boolean(saving)}
+        onClick={() => setDetailsAttempt((attempt) => attempt + 1)}>Retry loading bank details</button>}
       {!saved && (showRejection ? <form className="approval-rejection" onSubmit={(event) => {
         event.preventDefault()
         void decide('rejected')
@@ -1059,25 +1046,35 @@ function BankVerificationQueue() {
   const [error, setError] = useState('')
   const [refreshCount, setRefreshCount] = useState(0)
   const [notice, setNotice] = useState('')
+  const pendingRequests = requests?.filter((request) =>
+    !['approved', 'rejected', 'verified', 'cancelled', 'canceled'].includes(fieldKey(bankReviewStatus(request))))
 
   useEffect(() => {
     let active = true
-    let revision = 0
-    function refresh() {
-      const current = ++revision
-      void loadBusinessBankReviews().then((records) => {
-        if (!active || current !== revision) return
-        setRequests(records.filter((request) => !['approved', 'rejected', 'verified', 'cancelled', 'canceled'].includes(fieldKey(bankReviewStatus(request)))))
+    let loading = false
+    async function refresh() {
+      if (loading || document.visibilityState === 'hidden') return
+      loading = true
+      try {
+        const records = await loadBusinessBankReviews()
+        if (!active) return
+        setRequests(records)
         setError('')
-      }).catch((reason) => {
-        if (active && current === revision) setError(firebaseError(reason))
-      })
+      } catch (reason) {
+        if (active) setError(firebaseError(reason))
+      } finally {
+        loading = false
+      }
     }
-    refresh()
+    void refresh()
+    const interval = window.setInterval(refresh, 15_000)
     window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
     return () => {
       active = false
+      window.clearInterval(interval)
       window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
     }
   }, [refreshCount])
 
@@ -1087,22 +1084,22 @@ function BankVerificationQueue() {
       <button type="button" onClick={() => setRefreshCount((count) => count + 1)}>Refresh</button>
     </div>
     {notice && <p role="status">{notice}</p>}
-    {error ? <p role="alert">Could not load bank verification requests. {error}</p>
-      : !requests ? <p role="status">Loading bank verification requests…</p>
-        : !requests.length ? <p>No bank verification requests were returned by Firebase.</p>
-          : <ul className="approval-list">
-            {requests.map((request) => <BankVerificationCard
-              key={JSON.stringify([request.businessId, request.reference])}
-              request={request} onDecision={(name, decision) => {
-                setNotice(`Bank account ${decision} for ${name}.`)
-                setRefreshCount((count) => count + 1)
-              }} />)}
-          </ul>}
+    {error && <p role="alert">Could not load bank verification requests. {error}</p>}
+    {pendingRequests?.length ? <ul className="approval-list">
+      {pendingRequests.map((request) => <BankVerificationCard
+        key={JSON.stringify([request.businessId, request.reference])}
+        request={request} onDecision={(name, decision) => {
+          setNotice(`Bank account ${decision} for ${name}.`)
+          setRefreshCount((count) => count + 1)
+        }} />)}
+    </ul> : !error && <p role="status">{!requests ? 'Loading bank verification requests…'
+      : requests.length ? 'No pending bank verification requests. The portal filtered out the returned requests based on their saved statuses.'
+        : 'No pending bank verification requests. Firebase returned an empty queue.'}</p>}
   </section>
 }
 
-export function BusinessApprovals({ applications, onReviewed }: {
-  applications: BusinessApplication[]; onReviewed: (businessId: string) => void
+export function BusinessApprovals({ applications, onReviewed, queueError }: {
+  applications: BusinessApplication[]; onReviewed: (businessId: string) => void; queueError?: string
 }) {
   const [notice, setNotice] = useState('')
   const [bankVerification, setBankVerification] = useState(false)
@@ -1120,10 +1117,11 @@ export function BusinessApprovals({ applications, onReviewed }: {
     <h2>Pending business applications</h2>
     {selectedId && <Link className="businesses-back-link" to="/business-approvals">View all pending applications</Link>}
     {notice && <p role="status">{notice}</p>}
-    {visibleApplications.length === 0 ? <p>{selectedId ? 'This application is no longer in the pending queue.' : 'No businesses are pending approval.'}</p> : <>
+    {queueError && <p role="alert">Could not refresh business approvals. {queueError}</p>}
+    {visibleApplications.length === 0 ? !queueError && <p>{selectedId ? 'This application is no longer in the pending queue.' : 'No businesses are pending approval.'}</p> : <>
       <ul className="approval-list">
         {visibleApplications.map((application, index) => <ApprovalCard
-          key={application.businessId || application.id || application.applicationId || index}
+          key={JSON.stringify([application.businessId || application.id || application.applicationId || index, registrationKey(application)])}
           application={application} onReviewed={(businessId, title, decision) => {
             setNotice(decision === 'approved' ? `${title} was approved and published.` : `${title} was rejected. The reason was saved.`)
             onReviewed(businessId)

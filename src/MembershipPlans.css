@@ -1,29 +1,74 @@
-.membership-table-plans {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(66px, max-content) minmax(80px, max-content);
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.membership-directory { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; font-variant-numeric: tabular-nums; }
+.plan-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; }
+.plan-metrics > div {
+  padding: 21px 24px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
 }
-
-.membership-table-plans li {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
+.plan-metrics dt { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+.plan-metrics svg {
+  width: 32px;
+  height: 32px;
+  padding: 7px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--heading);
+}
+.plan-metrics dd { margin: 12px 0 0; font-size: clamp(24px, 2.2vw, 30px); font-weight: 600; line-height: 1.2; letter-spacing: -.035em; }
+.membership-directory .businesses-controls { margin: 0 0 20px; font-size: 13px; }
+.membership-directory .businesses-search { max-width: 440px; margin-right: auto; min-width: 0; font-weight: 400; }
+.membership-directory :is(.businesses-search-input, select, .plan-export) { min-height: 42px; border-radius: 10px; }
+.membership-directory .businesses-search-input { padding-inline: 14px; }
+.membership-directory select { min-width: 144px; }
+.plan-export {
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
+  padding-inline: 18px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--heading);
+  font-weight: 600;
   gap: 8px;
-  overflow-wrap: anywhere;
 }
-
-.membership-plan-price {
-  justify-self: end;
-  font-variant-numeric: tabular-nums;
+.plan-export:hover:not(:disabled) { background: var(--accent-hover); }
+.plan-export:disabled { opacity: .55; cursor: default; }
+.membership-directory .businesses-table-wrap { border-radius: 13px; }
+.membership-table { min-width: 545px; }
+.membership-table :is(th, td) { padding: 15px 18px; }
+.membership-table th { font-size: 12px; padding-block: 13px; }
+.membership-table :is(th, td):first-child { width: 40%; }
+.membership-table :is(th, td):nth-child(2) { white-space: nowrap; }
+.membership-table :is(th, td):nth-child(3),
+.membership-table :is(th, td):last-child { text-align: center; }
+.plan-identity { display: flex; align-items: center; gap: 12px; overflow-wrap: anywhere; }
+.plan-identity strong { font-size: 14px; font-weight: 600; }
+.plan-identity small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.plan-identity .approval-logo { width: 38px; height: 38px; flex-basis: 38px; border-radius: 9px; font-size: 9px; }
+.membership-table .approval-status { font-size: 12px; padding: 4px 11px; font-weight: 500; }
+.membership-table .approval-status:not(.plan-status-inactive) { background: var(--accent-soft); color: #385115; }
+.membership-table .approval-status::before {
+  content: '';
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 6px;
+  background: currentColor;
+  border-radius: 50%;
+  width: 6px;
+  height: 6px;
 }
-
-.membership-table-plans .approval-status {
-  justify-self: end;
-  text-align: center;
+.plan-identity .businesses-row-link { font-weight: 400; }
+.membership-directory [role="alert"] { color: #991b1b; margin-bottom: 12px; }
+@media (max-width: 680px) {
+  .membership-directory { gap: 14px; }
+  .plan-metrics { gap: 8px; }
+  .plan-metrics > div { padding: 14px 10px; border-radius: 14px; }
+  .plan-metrics dt { align-items: start; flex-direction: column; gap: 6px; font-size: 12px; }
+  .plan-metrics dd { margin-top: 6px; }
+  .membership-directory .businesses-search { flex: 1 1 100%; max-width: none; }
+  .membership-directory select { flex: 1; min-width: 0; }
+  .membership-table :is(th, td) { padding-inline: 12px; }
 }
 
 .membership-detail-page { container: membership-detail / inline-size; }
@@ -138,24 +183,4 @@
 @container membership-detail (max-width: 340px) {
   .membership-plan-summary > div + div { padding-inline-start: 0; border-inline-start: 0; }
   .membership-plan-section .membership-plan-fields > div { grid-template-columns: minmax(0, 1fr); gap: 3px; }
-}
-
-@media (max-width: 600px) {
-  .membership-table-plans li {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 8px;
-  }
-
-  .membership-table-plans li > :first-child {
-    flex-basis: 100%;
-  }
-
-  .membership-plan-price:empty {
-    display: none;
-  }
-
-  .membership-table .approval-status {
-    white-space: normal;
-  }
 }

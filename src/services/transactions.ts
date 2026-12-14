@@ -1,6 +1,13 @@
 import { dateOf, recordText, registrationDate } from './liveRecords'
 
+import type { LiveRecord } from './liveRecords'
+
 type TransactionFields = Record<string, unknown>
+
+export function transactionFields(record: LiveRecord): LiveRecord {
+  const { details } = record
+  return details && typeof details === 'object' && !Array.isArray(details) ? { ...details, ...record } : record
+}
 
 export function transactionText(record: TransactionFields, ...keys: string[]) {
   const { details } = record

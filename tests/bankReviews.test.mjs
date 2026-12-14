@@ -29,6 +29,7 @@ function mockFirebase(responses, firestore = {}) {
         return async (payload) => {
           assert.ok(Object.hasOwn(responses, name), `Unexpected callable ${name}`)
           calls.push([name, payload])
+          if (responses[name] instanceof Error) throw responses[name]
           return { data: responses[name] }
         }
       },
@@ -51,6 +52,48 @@ test('lists Star and loads bank details using the exact listed reference', async
     ['listBusinessBankReviews', {}],
     ['loadBusinessBankReview', { businessId: star.businessId, reference: star.reference }],
   ])
+})
+
+test('approved bank lookup sends only businessId and exposes only the saved summary fields', async () => {
+  const accountSummary = {
+    upiId: 'holder@example', bankName: 'Test bank', accountHolderName: 'Test holder',
+    ifsc: 'TEST0000000', accountNumberLast4: '0012', accountNumber: '1234560012',
+  }
+  const api = mockFirebase({ loadBusinessBankReview: { businessId: star.businessId, accountSummary } })
+  assert.deepEqual(await api.loadApprovedBankSummary(star.businessId), {
+    upiId: accountSummary.upiId, bankName: accountSummary.bankName, accountHolderName: accountSummary.accountHolderName,
+    ifsc: accountSummary.ifsc, last4: '0012',
+  })
+  assert.deepEqual(api.calls, [['loadBusinessBankReview', { businessId: star.businessId }]])
+})
+
+test('approved lookup accepts UPI alone and does not fall back to pending account details', async () => {
+  const api = mockFirebase({ loadBusinessBankReview: { accountSummary: { upiId: 'holder@example' } } })
+  assert.equal((await api.loadApprovedBankSummary(star.businessId)).upiId, 'holder@example')
+  for (const accountSummary of [undefined, null, {}, { last4: '123456789' }]) {
+    const older = mockFirebase({ loadBusinessBankReview: { accountSummary, account: { bankName: 'Pending' } } })
+    assert.equal(await older.loadApprovedBankSummary(star.businessId), undefined)
+  }
+  const wrong = mockFirebase({ loadBusinessBankReview: { businessId: 'other' } })
+  await assert.rejects(wrong.loadApprovedBankSummary(star.businessId), /different business/)
+})
+
+test('approved review failures are distinct from an older approval without saved fields', async () => {
+  const failure = Object.assign(new Error('Lookup failed'), { code: 'functions/not-found' })
+  for (const response of [failure, null, { success: false }, { accountSummary: [] }]) {
+    const api = mockFirebase({ loadBusinessBankReview: response })
+    await assert.rejects(api.loadApprovedBankSummary(star.businessId))
+  }
+  const api = mockFirebase({ loadBusinessBankReview: { status: 'verified', accountSummary: null } })
+  assert.equal(await api.loadApprovedBankSummary(star.businessId), undefined)
+})
+
+test('distinguishes an empty bank review queue from a failed callable response', async () => {
+  const empty = mockFirebase({ listBusinessBankReviews: { reviews: [] } })
+  assert.deepEqual(await empty.loadBusinessBankReviews(), [])
+
+  const failed = mockFirebase({ listBusinessBankReviews: { success: false, reviews: [] } })
+  await assert.rejects(failed.loadBusinessBankReviews(), /could not load the bank verification queue/)
 })
 
 test('rejects a queue summary returned in place of the submitted account', async () => {
