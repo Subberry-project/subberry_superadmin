@@ -2,20 +2,24 @@
 import type { MouseEvent, ReactNode } from 'react'
 import {
   BadgePercent, CalendarDays, ChevronDown, ChevronRight, ClipboardCheck,
-  CreditCard, MessageCircle, MessagesSquare, Receipt, Store, UsersRound, Wallet,
+  CreditCard, FilePenLine, Landmark, MessageCircle, MessagesSquare, Receipt, Store, UsersRound, Wallet,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Link, useNavigate } from 'react-router-dom'
 import type { To } from 'react-router-dom'
+import { trendingBusinesses } from './services/paymentReports'
 import { watchDashboardPeriod } from './services/dashboard'
 import { completedPurchase } from './services/customerActivity'
 import type { DashboardFeed, DashboardRecord } from './services/dashboard'
 import { membershipActive } from './services/customerMemberships'
-import { recordText, registrationDate, supportCollections, watchCustomers, watchRecords } from './services/liveRecords'
-import { businessReviewStatus, isRemovedBusiness } from './services/businessApplications'
+import { recordText, registrationDate, watchCustomers, watchRecords } from './services/liveRecords'
+import { businessReviewStatus, isEditedApplication, isRemovedBusiness } from './services/businessApplications'
+import type { BankQueue } from './useBankQueue'
 import { amountInRupees, formatTransactionAmount, transactionAmount, transactionDetailsLocation } from './services/transactions'
 import type { BusinessApplication } from './services/businessApplications'
+import { watchTickets, ticketKind, isUnresolved } from './services/supportTickets'
+import type { LiveFeed } from './services/liveRecords'
 import './Dashboard.css'
 
 const number = new Intl.NumberFormat('en-IN')
@@ -24,9 +28,9 @@ const dateLabel = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'num
 
 const attentionItems = [
   { key: 'customers', title: 'Unresolved customer queries', path: '/customer-queries', icon: MessageCircle,
-    collection: supportCollections.customer },
+    kind: 'customer' },
   { key: 'businesses', title: 'Unresolved business queries', path: '/business-queries', icon: MessagesSquare,
-    collection: supportCollections.business },
+    kind: 'business' },
 ]
 
 function addDays(date: Date, days: number) {
@@ -81,29 +85,35 @@ function MetricLink({ label, icon: Icon, path, onNavigate, children }: {
   </Link>
 }
 
-function Attention({ onNavigate }: { onNavigate: () => void }) {
-  const [feeds, setFeeds] = useState<Record<string, DashboardFeed>>({})
+type DashboardProps = {
+  onNavigate: () => void; applications: BusinessApplication[]; queueError?: string; bankQueue?: BankQueue
+}
 
-  useEffect(() => {
-    const subscriptions = attentionItems.flatMap(({ key, collection }) => collection ? [
-      watchRecords(collection, [], (feed) => setFeeds((current) => ({ ...current, [key]: feed }))),
-    ] : [])
-    return () => subscriptions.forEach((unsubscribe) => unsubscribe())
-  }, [])
+function Attention({ onNavigate, applications, queueError, bankQueue }: DashboardProps) {
+  const [tickets, setTickets] = useState<LiveFeed>()
+  const edited = applications.filter(isEditedApplication).length
+  const approvals = [
+    { title: 'Pending business approvals', queue: 'new', icon: ClipboardCheck, count: applications.length - edited, error: queueError },
+    { title: 'Pending bank approvals', queue: 'bank', icon: Landmark, count: bankQueue?.requests?.length, error: bankQueue?.error },
+    { title: 'Edited business requests', queue: 'edited', icon: FilePenLine, count: edited, error: queueError },
+  ]
 
+  useEffect(() => watchTickets(setTickets), [])
+
+  const queries = attentionItems.map(({ kind, title, path, icon }) => {
+    const count = tickets?.records?.filter(ticket => ticketKind(ticket) === kind && isUnresolved(ticket)).length
+    return { title, path, icon, count, error: tickets?.error }
+  })
+  const items = [...approvals.map((item) => ({ ...item, path: '/business-approvals?queue=' + item.queue })), ...queries]
   return <section className="dashboard-panel" aria-labelledby="dashboard-attention">
     <h2 id="dashboard-attention">Needs attention</h2>
     <ul className="dashboard-attention">
-      {attentionItems.map(({ key, title, path, icon: Icon, collection }) => {
-        const feed = feeds[key]
-        const count = feed?.records?.filter((record) =>
-          !['closed', 'resolved', 'completed', 'dismissed'].includes(String(record.status ?? '').toLowerCase())).length
-        const hint = !collection ? 'Data source not configured' :
-          feed?.error || (count === undefined ? 'Loading count' : '')
-        return <li key={key}><Link to={path} onClick={onNavigate}>
+      {items.map(({ title, path, icon: Icon, count, error }) => {
+        const hint = error || (count === undefined ? 'Loading count' : '')
+        return <li key={path}><Link to={path} onClick={onNavigate}>
           <Icon size={16} strokeWidth={1.75} aria-hidden="true" /><span>{title}</span>
           <span className={count ? 'attention-count has-items' : 'attention-count'} title={hint} aria-label={hint || undefined}>
-            {count === undefined ? '—' : number.format(count)}
+            {error ? '—' : count === undefined ? '…' : number.format(count)}
           </span>
           <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
         </Link></li>
@@ -135,6 +145,8 @@ function DashboardPeriod({ days, end, directoryFeeds, applications, queueError, 
   const period = (key: string) => inPeriod(feeds[key]?.records, start, end)
   const previous = (key: string) => inPeriod(feeds[key]?.records, previousStart, start)
   const businessRecords = feeds.businesses?.records
+  const rankings = businessRecords && feeds.transactions?.records
+    ? trendingBusinesses(businessRecords, feeds.transactions.records, start, end) : undefined
   const businesses = period('businesses')?.filter(({ published }) => published === true)
   const previousBusinesses = previous('businesses')?.filter(({ published }) => published === true)
   const customers = period('customers')
@@ -210,23 +222,24 @@ function DashboardPeriod({ days, end, directoryFeeds, applications, queueError, 
         </ResponsiveContainer>
       </div> : <p className="dashboard-message">{feeds.customers?.error && feeds.businesses?.error ? 'Growth data unavailable.' : 'Loading growth data…'}</p>}
     </section>
-    <section className="dashboard-panel dashboard-panel-clickable" aria-labelledby="dashboard-pending"
-      onClick={(event) => open(event, '/business-approvals')}>
+    <section className="dashboard-panel" aria-labelledby="dashboard-trending">
       <div className="dashboard-panel-heading">
-        <h2 id="dashboard-pending">Pending approvals</h2>
-        <Link to="/business-approvals" onClick={onNavigate}>View all</Link>
+        <div><h2 id="dashboard-trending">Trending Businesses</h2>
+          <p>Unique customers who bought memberships or paid bills</p></div>
       </div>
-      {queueError && <p className="dashboard-message" role="status">Could not refresh the approval queue.</p>}
-      {applications.length ? <ul className="dashboard-pending-list">
-        {applications.slice(0, 5).map((application, index) => {
-          const businessId = application.businessId || application.id || application.applicationId
-          const path = businessId ? { pathname: '/business-approvals', search: new URLSearchParams({ businessId }).toString() } : '/business-approvals'
-          return <li key={businessId || index}><Link to={path} onClick={onNavigate}>
-            <span>{application.businessName || application.name || application.businessId || 'Unnamed business'}</span>
-            <span className="dashboard-pending-pill">Pending</span>
-          </Link></li>
-        })}
-      </ul> : !queueError && <p className="dashboard-message">No pending business applications.</p>}
+      {feeds.businesses?.error || feeds.transactions?.error ? <p className="dashboard-message" role="alert">Could not load business rankings.</p>
+        : !rankings ? <p className="dashboard-message" role="status">Loading business rankings...</p>
+          : !rankings.length ? <p className="dashboard-message">No qualifying payments in this date range.</p>
+            : <div className="dashboard-table-wrap trending-scroll">
+              <table className="dashboard-table" aria-labelledby="dashboard-trending">
+                <thead><tr><th scope="col">Rank</th><th scope="col">Business</th><th scope="col">Unique customers</th></tr></thead>
+                <tbody>{rankings.map(({ id, name, count }, index) => <tr key={id}>
+                  <td>{number.format(index + 1)}</td>
+                  <td><Link to={'/businesses/' + encodeURIComponent(id)} onClick={onNavigate}>{name}</Link></td>
+                  <td>{number.format(count)}</td>
+                </tr>)}</tbody>
+              </table>
+            </div>}
     </section>
     </div>
     <section className="dashboard-panel dashboard-panel-clickable" aria-labelledby="dashboard-recent-transactions"
@@ -282,9 +295,7 @@ function DashboardPeriod({ days, end, directoryFeeds, applications, queueError, 
   </>
 }
 
-export default function Dashboard({ onNavigate, applications, queueError }: {
-  onNavigate: () => void; applications: BusinessApplication[]; queueError?: string
-}) {
+export default function Dashboard({ onNavigate, applications, queueError, bankQueue }: DashboardProps) {
   const [days, setDays] = useState(30)
   const [directoryFeeds, setDirectoryFeeds] = useState<Record<string, DashboardFeed>>({})
   const [end, setEnd] = useState(() => {
@@ -321,6 +332,6 @@ export default function Dashboard({ onNavigate, applications, queueError }: {
     </div>
     <DashboardPeriod key={`${days}-${end.getTime()}`} days={days} end={end} directoryFeeds={directoryFeeds}
       applications={applications} queueError={queueError} onNavigate={onNavigate} />
-    <Attention onNavigate={onNavigate} />
+    <Attention onNavigate={onNavigate} applications={applications} queueError={queueError} bankQueue={bankQueue} />
   </div>
 }

@@ -1,6 +1,6 @@
 ﻿import { FirebaseError } from 'firebase/app'
 import { httpsCallable } from 'firebase/functions'
-import { collection, doc, onSnapshot, query, where } from 'firebase/firestore'
+import { collection, doc, onSnapshot, or, query, where } from 'firebase/firestore'
 import type { DocumentSnapshot, QueryDocumentSnapshot } from 'firebase/firestore'
 import { auth, db, functions } from './firebase'
 
@@ -44,7 +44,21 @@ export async function loadBusinessBankReviews(): Promise<BankReviewSummary[]> {
   if (!Array.isArray(reviews) || !reviews.every(isBankReviewSummary)) {
     throw new Error('listBusinessBankReviews returned an unexpected response.')
   }
-  return reviews
+  const pending = new Map<string, BankReviewSummary>()
+  for (const review of reviews) {
+    const status = bankReviewStatus(review).toLowerCase().replace(/[^a-z]/g, '')
+    if (['approved', 'rejected', 'verified', 'cancelled', 'canceled', 'failed', 'completed', 'expired'].includes(status)) continue
+    pending.set(JSON.stringify([review.businessId, review.reference]), review)
+  }
+  return [...pending.values()]
+}
+
+export function bankReviewStatus(request: BankReviewSummary) {
+  for (const key of ['bankReviewStatus', 'bankVerificationStatus', 'bankAccountStatus', 'reviewStatus', 'status']) {
+    const status = request[key]
+    if (typeof status === 'string' && status.trim()) return status.trim()
+  }
+  return ''
 }
 
 export type ReviewDecision = 'approved' | 'rejected'
@@ -374,8 +388,40 @@ export function watchReviewedBusinesses(onRecords: (records: ReviewedBusinessRec
 }
 
 export function watchPendingChanges(onChange: () => void, onError: () => void) {
-  return onSnapshot(query(collection(db, 'businesses'), where('status', '==', 'pending'),
-    where('isBusinessApplication', '==', true)), onChange, onError)
+  return onSnapshot(query(collection(db, 'businesses'), or(
+    where('status', '==', 'pending'), where('approvalStatus', '==', 'pending'),
+  )), onChange, onError)
+}
+
+// Only the callable supplies review references. Watch verification changes as
+// refresh signals, without reading private bank accounts or counting businesses.
+export function watchBankChanges(refresh: () => void) {
+  const listeners = new Map<string, () => void>()
+  const stop = onSnapshot(collection(db, 'businesses'), { includeMetadataChanges: true }, (snapshot) => {
+    if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return
+    const ids = new Set(snapshot.docs.map((business) => business.id))
+    for (const [id, unsubscribe] of listeners) {
+      if (!ids.has(id)) {
+        unsubscribe()
+        listeners.delete(id)
+      }
+    }
+    for (const id of ids) {
+      if (listeners.has(id)) continue
+      listeners.set(id, watchBusinessPaymentVerification(id, ({ error }) => {
+        if (!error) refresh()
+      }))
+    }
+    refresh()
+  }, refresh)
+  return () => {
+    stop()
+    for (const unsubscribe of listeners.values()) unsubscribe()
+  }
+}
+
+export function isEditedApplication(application: BusinessApplication) {
+  return application.profileUpdate === true || Boolean(String(application.registrationRevision ?? '').trim())
 }
 
 export async function loadBusinessApplications() {
@@ -383,10 +429,15 @@ export async function loadBusinessApplications() {
   if (!Array.isArray(data?.applications)) {
     throw new Error('listBusinessApplications response did not contain an applications array.')
   }
-  return data.applications.filter((business) => {
+  const pending = new Map<string, BusinessApplication>()
+  for (const business of data.applications) {
+    if (isRemovedBusiness(business)) continue
     const status = businessReviewStatus(business)
-    return !isRemovedBusiness(business) && (status === 'pending' || status === undefined)
-  })
+    if (status && status !== 'pending') continue
+    const id = business.businessId || business.id || business.applicationId
+    pending.set(JSON.stringify([id ?? pending.size, business.registrationRevision]), business)
+  }
+  return [...pending.values()]
 }
 
 export function firebaseError(error: unknown) {

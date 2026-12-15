@@ -3,9 +3,23 @@ import type { LiveFeed, LiveRecord } from './liveRecords'
 
 import type { DocumentData } from 'firebase/firestore'
 
+export function membershipExpiry(record: DocumentData) {
+  return dateOf(record.expiryDate) ?? dateOf(record.expiresAt) ?? dateOf(record.expiryAt) ??
+    dateOf(record.endDate) ?? dateOf(record.endsAt) ?? dateOf(record.currentPeriodEnd)
+}
+
 export function membershipActive(record: DocumentData) {
-  const expiry = dateOf(record.expiryDate ?? record.expiresAt ?? record.currentPeriodEnd)
+  const expiry = membershipExpiry(record)
   return String(record.status).toLowerCase() === 'active' && (!expiry || expiry.getTime() > Date.now())
+}
+
+export function customerMembershipStatus(feed?: LiveFeed) {
+  const active = new Set(feed?.records?.filter(membershipActive).map((row) => row.customerId))
+  return (customerId: string) => {
+    if (active.has(customerId)) return 'Active'
+    if (feed?.error) return 'Unavailable'
+    return feed?.records ? 'Inactive' : 'Loading…'
+  }
 }
 
 export function watchPurchasedMemberships(update: (feed: LiveFeed) => void) {

@@ -123,8 +123,10 @@ export function watchActivityLogs(onFeed: (feed: ActivityFeed) => void) {
       const result = payments.get(id)
       const payment = result?.payment && bankDetails(result.payment)
       const bank = payment && matchesRegistration(business, payment.revision, payment.date) ? payment : undefined
-      const legacy = result && !result.payment && !result.error
-      const summary = bank?.status || legacy || logged.has('bank:' + id) ? summaryFor(id) : undefined
+      // A published business or historical audit event does not establish that
+      // the current bank request has an approved summary.
+      const summary = bank?.status && result?.payment?.accountSummaryAvailable !== false
+        ? summaryFor(id) : undefined
       if (summary?.error) errors.add(summary.error)
       const bankName = summary?.bankName || ''
       for (const row of rowsByBusiness.get(id) ?? []) entries.push({ ...row, bankName })

@@ -62,15 +62,33 @@ export function joined(record: LiveRecord) {
     dateOf(record.startedAt) ?? dateOf(record.activatedAt) ?? dateOf(record.createdAt)
 }
 
-export function membershipDetails(record: LiveRecord, plan?: LiveRecord) {
+function membershipTier(record: LiveRecord, plan?: LiveRecord) {
   const tier = record.currentTier ?? record.tier
   const tierName = tier && typeof tier === 'object' ? recordText(tier, 'name', 'title', 'level') : recordText(record, 'currentTier', 'tier')
+  const saved = (tierName || recordText(record, 'currentTierName', 'tierName', 'currentLevel', 'level')).toLowerCase()
+  if (saved === 'gold' || saved === 'platinum') return 'Gold'
+
+  const snapshot = record.plan ?? record.planSnapshot
+  const config = plan?.tierVisits || plan?.tierPurchases ? plan : snapshot
+  const steps = config?.tierVisits ?? config?.tierPurchases
+  const progress = config?.tierVisits ? record.completedVisits : record.completedPurchases ?? record.verifiedPurchaseCount
+  // Each configured step is additional progress from the preceding tier.
+  const silver = steps?.silver
+  const gold = steps?.gold
+  if (Number.isSafeInteger(progress) && Number.isSafeInteger(silver) && silver > 0 && progress >= silver) {
+    return Number.isSafeInteger(gold) && gold > 0 && progress >= silver + gold ? 'Gold' : 'Silver'
+  }
+  return saved === 'silver' ? 'Silver' : 'Bronze'
+}
+
+export function membershipDetails(record: LiveRecord, plan?: LiveRecord) {
+  const tier = record.currentTier ?? record.tier
   const discount = recordText(record, 'currentDiscountPercent', 'currentDiscount', 'discountPercent', 'discountPercentage') ||
     (tier && typeof tier === 'object' ? recordText(tier, 'discountPercent') : '') ||
     (plan ? recordText(plan, 'discountPercent') : '')
   return {
     name: recordText(record, 'planName', 'planTitle') || (plan ? recordText(plan, 'name', 'title') : ''),
-    tier: tierName || recordText(record, 'currentTierName', 'tierName', 'currentLevel', 'level'),
+    tier: membershipTier(record, plan),
     discount: discount ? /^\d+(\.\d+)?$/.test(discount) ? discount + '%' : discount : recordText(record, 'discount'),
     joined: joined(record),
     expiry: dateOf(record.expiresAt) ?? dateOf(record.expiryDate) ?? dateOf(record.expiryAt) ??
@@ -94,7 +112,7 @@ export function completedPurchase(record: LiveRecord) {
   return /^(captured|paid|success|successful|succeeded|completed|partiallyrefunded)$/.test(status)
 }
 
-function refundedAmount(record: LiveRecord) {
+export function refundedAmount(record: LiveRecord) {
   const total = amountInRupees(record, ['amountRefundedPaise', 'refundedAmountPaise', 'refundAmountPaise', 'amount_refunded'],
     ['refundedAmountInr', 'refundAmountInr'])
   if (total || !Array.isArray(record.refunds)) return total
@@ -108,7 +126,7 @@ function refundedAmount(record: LiveRecord) {
   return sum
 }
 
-function paidAmount(record: LiveRecord) {
+export function paidAmount(record: LiveRecord) {
   return amountInRupees(record, ['paidAmountPaise', 'amountPaidPaise'], ['paidAmountInr', 'amountPaidInr']) ?? transactionAmount(record)
 }
 
@@ -157,7 +175,6 @@ export function watchCustomerReferences(memberships: LiveRecord[], purchases: Li
     if (id && !id.includes('/') && !recordText(row, 'businessName')) paths.add('businesses/' + id)
   }
   for (const row of memberships) {
-    if (row.planName && recordText(row, 'currentDiscount', 'currentDiscountPercent', 'discountPercent', 'discountPercentage')) continue
     const id = recordText(row, 'businessId')
     const plan = recordText(row, 'planId')
     if (id && plan && !id.includes('/') && !plan.includes('/')) paths.add('businesses/' + id + '/plans/' + plan)

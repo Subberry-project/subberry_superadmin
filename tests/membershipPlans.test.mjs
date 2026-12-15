@@ -15,6 +15,106 @@ function loadService(file, modules) {
 
 const recordText = (record, ...keys) => keys.map((key) => record[key]).find((value) => typeof value === 'string' && value.trim())?.trim() ?? ''
 
+function loadRewards() {
+  const live = {
+    recordText, dateOf: (value) => value, registrationDate: (record) => record.createdAt,
+  }
+  const modules = { './liveRecords': live, './transactions': loadService('transactions', { './liveRecords': live }) }
+  return loadService('membershipRewards', { ...modules, './customerActivity': loadService('customerActivity', modules) })
+}
+
+const rewardPlan = {
+  id: 'plan', minimumBillPaise: 100, maximumDiscountPercent: 20,
+  rewardTerms: { annualSpendingTargetPaise: 12000, totalValueWeight: 60 },
+}
+const member = { id: 'membership', membershipSource: 'customerMemberships', customerId: 'customer', businessId: 'business', subscriptionDate: new Date('2025-01-01') }
+const visit = (month, amountPaise = 1000) => ({
+  id: String(month), membershipId: member.id, createdAt: new Date(Date.UTC(2025, month, 5)), amountPaise, status: 'paid',
+})
+
+test('plan allocation and increments reflect owner changes and distinguish zero from missing settings', () => {
+  const { planRewards } = loadRewards()
+  const original = planRewards(rewardPlan)
+  assert.equal(original.spend.maximum, 12)
+  assert.equal(original.loyalty.maximum, 8)
+  assert.equal(original.spend.increment, 1)
+  assert.equal(original.loyalty.increment, 8 / 12)
+  const updated = planRewards({ maximumDiscountPercent: 15, rewardTerms: { totalValueWeight: 0 } })
+  assert.equal(updated.spend.increment, 0)
+  assert.equal(updated.loyalty.allocation, 100)
+  assert.equal(updated.loyalty.increment, 1.25)
+  assert.equal(planRewards({}).maximum, undefined)
+  assert.equal(planRewards({ maximumDiscountPercent: 20 }).loyalty.increment, undefined)
+  assert.equal(planRewards({ rewardTerms: { totalValueWeight: 101 } }).spend.allocation, undefined)
+})
+
+test('twelve cumulative checkpoints and twelve monthly levels cap the combined reward', () => {
+  const { membershipRewards } = loadRewards()
+  const visits = Array.from({ length: 14 }, (_, i) => visit(i))
+  for (let i = 0; i <= visits.length; i++) {
+    const { reward } = membershipRewards(rewardPlan, member, visits, Date.UTC(2025, Math.max(0, i - 1), i ? 12 : 1))
+    assert.equal(reward.checkpoints, Math.min(i, 12))
+    assert.equal(reward.loyalty, Math.min(i, 12))
+    assert.equal(reward.spendReward, reward.checkpoints)
+    assert.equal(reward.trend, i && i <= 12 ? 1 : 0)
+    assert.ok(reward.discount <= 20)
+    if (i >= 12) assert.equal(reward.discount, 20)
+  }
+})
+
+test('monthly qualification is awarded once and missed months decrease only after closing in India', () => {
+  const { membershipRewards, nextRewardMonth } = loadRewards()
+  const plan = { ...rewardPlan, monthlyPurchaseRequirement: 2 }
+  const visits = [visit(0, 99), visit(0, 100), visit(0, 100), visit(0, 100), visit(1, 100)]
+  const at = (time) => membershipRewards(plan, member, visits, time).reward
+  assert.equal(at(Date.UTC(2025, 0, 10)).loyalty, 1)
+  const close = nextRewardMonth(Date.UTC(2025, 1, 10))
+  assert.equal(close, Date.parse('2025-03-01T00:00:00+05:30'))
+  assert.equal(at(close - 1).loyalty, 1)
+  assert.equal(at(close - 1).trend, 0)
+  assert.equal(at(close).loyalty, 0)
+  assert.equal(at(close).trend, -1)
+  assert.equal(at(nextRewardMonth(close)).trend, 0)
+})
+
+test('rewards exclude checkout fees, conflicts, refunds, failed payments and low bills', () => {
+  const { membershipRewards, rewardActivity, memberActivity } = loadRewards()
+  const rows = rewardActivity([visit(0), visit(0, 99), { ...visit(0), businessId: 'other' },
+    { ...visit(0), source: 'subberry_membership_checkout' }, { ...visit(0), status: 'refunded' },
+    { ...visit(0), status: 'failed' }, { ...visit(0), customerId: 'other' }, { ...visit(0), membershipId: 'other' }])
+  assert.deepEqual(memberActivity(rows, { ...member, membershipSource: 'subscriptions' }), [])
+  const result = membershipRewards(rewardPlan, member, memberActivity(rows, member), Date.UTC(2025, 0, 15))
+  assert.equal(result.visits, 1)
+  assert.equal(result.spending, 1000)
+  assert.equal(result.reward.discount, 1.67)
+})
+
+test('saved progress replaces incomplete history without double counting and respects plan weights', () => {
+  const { membershipRewards } = loadRewards()
+  const saved = { ...member, completedVisits: 3, totalSpendingPaise: 6000, loyaltyLevel: 3, previousDiscount: 9 }
+  const plan = { ...rewardPlan, rewardTerms: { ...rewardPlan.rewardTerms, totalValueWeight: 50 } }
+  const { reward } = membershipRewards(plan, saved, [visit(0)], Date.UTC(2025, 0, 15))
+  assert.deepEqual(reward, { checkpoints: 6, loyalty: 3, spendReward: 5, streakReward: 2.5, discount: 7.5, trend: -1 })
+  assert.equal(membershipRewards({}, saved, [], Date.now()).reward, undefined)
+  assert.equal(membershipRewards({}, member, [], Date.now()).reward.discount, 0)
+})
+
+test('customer tiers start at Bronze and advance using each plan’s saved steps', () => {
+  const { membershipDetails } = loadService('customerActivity', { './liveRecords': { recordText, dateOf: value => value } })
+  const plan = { tierVisits: { silver: 3, gold: 4 } }
+  const tier = (row, livePlan) => membershipDetails(row, livePlan).tier
+  assert.equal(tier({ completedVisits: 0 }), 'Bronze')
+  assert.equal(tier({ completedVisits: 50, loyaltyLevel: 10 }), 'Bronze')
+  assert.equal(tier({ completedVisits: 2, plan }), 'Bronze')
+  assert.equal(tier({ completedVisits: 3, plan }), 'Silver')
+  assert.equal(tier({ completedVisits: 6, plan }), 'Silver')
+  assert.equal(tier({ completedVisits: 7, plan, currentTier: 'bronze' }), 'Gold')
+  assert.equal(tier({ completedVisits: 7, plan }, { tierVisits: { silver: 5, gold: 5 } }), 'Silver')
+  assert.equal(tier({ completedPurchases: 4 }, { tierPurchases: { silver: 2, gold: 2 } }), 'Gold')
+  assert.equal(tier({ currentTier: 'silver' }), 'Silver')
+  assert.equal(tier({ currentTier: { name: 'Gold' } }), 'Gold')
+})
+
 test('checkout receipts use the exact membership ID and open the transaction document', () => {
   const live = { recordText, watchRecords: (path, filters) => ({ path, filters }) }
   const transactions = loadService('transactions', { './liveRecords': live })
@@ -47,6 +147,22 @@ test('only optional portal email and mobile populate customer contact fields', (
   const current = api.resolveCustomer(profile, saved).customer
   assert.equal(current.email, profile.email)
   assert.equal(current.phone, profile.mobile)
+})
+
+test('customer status requires one active unexpired membership and distinguishes missing feeds', () => {
+  const { customerMembershipStatus } = loadService('customerMemberships', { './liveRecords': { dateOf: value => value } })
+  const status = customerMembershipStatus({ records: [
+    { customerId: 'a', status: 'active', expiryDate: new Date(0) },
+    { customerId: 'a', status: 'Active', expiryDate: new Date(Date.now() + 60000) },
+    { customerId: 'b', status: 'active', endDate: new Date(0) },
+    { customerId: 'c', status: 'cancelled' },
+  ] })
+  assert.equal(status('a'), 'Active')
+  assert.equal(status('b'), 'Inactive')
+  assert.equal(status('c'), 'Inactive')
+  assert.equal(status('no-memberships'), 'Inactive')
+  assert.equal(customerMembershipStatus()('a'), 'Loading…')
+  assert.equal(customerMembershipStatus({ error: 'permission-denied', records: [] })('a'), 'Unavailable')
 })
 
 test('individual memberships use purchase documents, preserve IDs and distinguish read errors', () => {

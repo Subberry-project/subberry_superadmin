@@ -88,6 +88,53 @@ test('approved review failures are distinct from an older approval without saved
   assert.equal(await api.loadApprovedBankSummary(star.businessId), undefined)
 })
 
+test('pending badges count new and edited applications and distinct pending bank requests only', async () => {
+  const application = { businessId: 'new', status: 'pending' }
+  const edit = { businessId: 'edit', registrationRevision: 'second', status: 'active', approvalStatus: 'pending' }
+  const api = mockFirebase({
+    listBusinessApplications: { applications: [application, edit, edit,
+      { businessId: 'done', status: 'approved' }, { businessId: 'removed', status: 'pending', deleted: true },
+      { businessId: 'declined', status: 'rejected' }] },
+    listBusinessBankReviews: { requests: [star, star, { ...star, reference: 'second', bankReviewStatus: 'pending' },
+      { ...star, reference: 'old', status: 'approved' }, { ...star, reference: 'rejected', reviewStatus: 'rejected' },
+      { ...star, reference: 'verified', bankVerificationStatus: 'verified' }] },
+  })
+  const applications = await api.loadBusinessApplications()
+  const requests = await api.loadBusinessBankReviews()
+  assert.deepEqual(applications, [application, edit])
+  assert.deepEqual(applications.filter(api.isEditedApplication), [edit])
+  assert.equal(api.isEditedApplication({ profileUpdate: true }), true)
+  assert.equal(api.isEditedApplication({ registrationRevision: ' ' }), false)
+  assert.deepEqual(requests.map((request) => request.reference), [star.reference, 'second'])
+  assert.equal(applications.length + requests.length, 4)
+})
+
+test('bank refresh listeners track new businesses and detach when removed or signed out', () => {
+  const listeners = new Map()
+  const api = mockFirebase({}, {
+    collection: (_db, path) => path,
+    doc: (_db, ...path) => path.join('/'),
+    onSnapshot(path, options, receive) {
+      assert.equal(options.includeMetadataChanges, true)
+      listeners.set(path, receive)
+      return () => listeners.delete(path)
+    },
+  })
+  let changes = 0
+  const stop = api.watchBankChanges(() => changes++)
+  const publish = listeners.get('businesses')
+  publish({ metadata: {}, docs: [{ id: 'one' }] })
+  const payment = listeners.get('businesses/one/verification/payment')
+  payment({ metadata: {}, data: () => ({ status: 'pending' }) })
+  payment({ metadata: {}, data: () => ({ status: 'verified' }) })
+  assert.equal(changes, 3)
+  publish({ metadata: {}, docs: [{ id: 'two' }] })
+  assert.equal(listeners.has('businesses/one/verification/payment'), false)
+  assert.equal(listeners.has('businesses/two/verification/payment'), true)
+  stop()
+  assert.equal(listeners.size, 0)
+})
+
 test('distinguishes an empty bank review queue from a failed callable response', async () => {
   const empty = mockFirebase({ listBusinessBankReviews: { reviews: [] } })
   assert.deepEqual(await empty.loadBusinessBankReviews(), [])
@@ -178,4 +225,60 @@ test('business payment verification follows the live payment document and skips 
   assert.deepEqual(updates, [{ payment: { status: 'pending' } }, { payment: { status: 'approved' } }])
   unsubscribe()
   assert.equal(receive, undefined)
+})
+
+test('activity only loads summaries for a current verified bank request and preserves audit history', async () => {
+  const { outputText } = ts.transpileModule(readFileSync(new URL('../src/services/activityLogs.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
+  })
+  const listeners = new Map()
+  const calls = []
+  const modules = {
+    'firebase/firestore': { where: () => ({}) },
+    './liveRecords': {
+      watchRecords(path, _filters, receive) {
+        listeners.set(path, receive)
+        return () => listeners.delete(path)
+      },
+      recordText: (row, ...keys) => keys.map(key => row[key]).find(Boolean) || '',
+      registrationKey: row => row.registrationRevision,
+      matchesRegistration: (row, revision) => !revision || row.registrationRevision === revision,
+      registrationDate: row => row.createdAt,
+      dateOf: value => value,
+    },
+    './businessApplications': {
+      ...mockFirebase({}),
+      watchBusinessPaymentVerification(id, receive) {
+        listeners.set(id, receive)
+        return () => listeners.delete(id)
+      },
+      async loadApprovedBankSummary(id) {
+        calls.push(id)
+        return { bankName: 'Saved bank' }
+      },
+    },
+  }
+  const api = {}
+  new Function('require', 'exports', outputText)(name => modules[name], api)
+  let feed
+  const stop = api.watchActivityLogs(next => { feed = next })
+  listeners.get('businesses')({ records: [{ id: 'shop', published: true, createdAt: new Date(), registrationRevision: 'current' }] })
+  listeners.get('adminAuditLogs')({ records: [] })
+  const update = listeners.get('shop')
+  update({ payment: undefined })
+  assert.equal(feed.entries.some(row => row.added), true)
+  assert.equal(feed.loading, false)
+  listeners.get('adminAuditLogs')({ records: [{ id: 'audit', businessId: 'shop', action: 'bank_verification_approved' }] })
+  update({ payment: { status: 'pending' } })
+  update({ payment: { status: 'verified', registrationRevision: 'old' } })
+  update({ payment: { status: 'approved', accountSummaryAvailable: false } })
+  assert.equal(feed.entries.some(row => row.section === 'bank'), true)
+  assert.deepEqual(calls, [])
+  update({ payment: { status: 'verified', registrationRevision: 'current', accountSummaryAvailable: true } })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls, ['shop'])
+  assert.equal(feed.entries[0].bankName, 'Saved bank')
+  assert.deepEqual(feed.errors, [])
+  stop()
+  assert.equal(listeners.size, 0)
 })

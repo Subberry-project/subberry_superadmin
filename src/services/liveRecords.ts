@@ -7,10 +7,6 @@ export type LiveRecord = DocumentData & { id: string }
 export type LiveFeed = { records?: LiveRecord[]; error?: string }
 
 export const customersCollection = 'portalProfiles'
-export const supportCollections = {
-  customer: import.meta.env.VITE_CUSTOMER_QUERIES_COLLECTION?.trim(),
-  business: import.meta.env.VITE_BUSINESS_QUERIES_COLLECTION?.trim(),
-}
 
 export function watchRecords(path: string, constraints: QueryConstraint[] | QueryCompositeFilterConstraint, update: (feed: LiveFeed) => void) {
   const fail = (error: unknown) => update({ error: `${path}: ${firebaseError(error)}` })

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, CircleCheck, CirclePause, Download, WalletCards, ListChecks, MapPin, Search, Tags } from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
+import { ArrowLeft, CircleCheck, CirclePause, Download, WalletCards, Search, Tags } from 'lucide-react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { BusinessRecordLogo } from './BusinessApprovals'
-import { dateOf, recordText } from './services/liveRecords'
+import { recordText } from './services/liveRecords'
+import { planRewards } from './services/membershipRewards'
 import { watchMembershipPlans } from './services/membershipPlans'
 import type { BusinessPlan, MembershipPlanFeed } from './services/membershipPlans'
 import { amountInRupees, formatTransactionAmount } from './services/transactions'
@@ -11,24 +11,6 @@ import './Businesses.css'
 import './MembershipPlans.css'
 
 const pageSize = 10
-const planDateFormat = new Intl.DateTimeFormat('en-IN', {
-  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata',
-})
-const priceKeys = ['basePricePaise', 'basePriceInr', 'basePrice', 'pricePaise', 'price']
-
-const discountKeys = ['discountPercent', 'startingDiscountPercent', 'maximumDiscountPercent', 'discountIncreasePercent', 'discountDecreasePercent']
-const loyaltyKeys = [
-  'benefits', 'minimumPurchases', 'maximumPurchases', 'minimumBillPaise', 'qualifyingPurchasesPerIncrease',
-  'levelUpPeriod', 'inactivityPeriodDays', 'expiryRule', 'failureRule',
-]
-const detailGroups = [
-  { title: 'Plan details', keys: ['title', 'planType', 'description', 'status', 'enabled', 'isActive'] },
-  { title: 'Pricing and billing', keys: [...priceKeys, 'currency', 'billingPeriod', 'duration', 'validity'] },
-  { title: 'References and dates', keys: ['id', 'planId', 'razorpayPlanId', 'createdAt', 'updatedAt'] },
-]
-
-const managedFields = new Set(['name', 'branches', ...discountKeys, ...loyaltyKeys, ...detailGroups.flatMap(({ keys }) => keys)])
-
 const planPaymentLabels = {
   active: { badge: 'Active', detail: 'Payment received' },
   inactive: { badge: 'Inactive', detail: 'No completed payment' },
@@ -36,77 +18,6 @@ const planPaymentLabels = {
   unavailable: { badge: 'Payment status unavailable', detail: 'Could not check payment' },
 }
 const paymentStatusOrder = { active: 0, inactive: 1, checking: 2, unavailable: 3 }
-
-const fieldLabels: Record<string, string> = {
-  id: 'Plan document ID',
-  planId: 'Plan ID',
-  razorpayPlanId: 'Razorpay plan ID',
-  pricePaise: 'Price',
-  basePricePaise: 'Base price',
-  status: 'Saved plan status',
-  isActive: 'Marked active on plan',
-  discountPercent: 'Discount',
-  startingDiscountPercent: 'Starting discount',
-  maximumDiscountPercent: 'Maximum discount',
-  discountIncreasePercent: 'Discount increase',
-  discountDecreasePercent: 'Discount decrease',
-  minimumBillPaise: 'Minimum bill amount',
-  qualifyingPurchasesPerIncrease: 'Purchases needed per increase',
-  inactivityPeriodDays: 'Inactivity period (days)',
-  branches: 'Included branches',
-}
-
-function labelFor(key: string, topLevel = true) {
-  if (topLevel && Object.hasOwn(fieldLabels, key)) return fieldLabels[key]
-  key = key.replace(/Paise$/, '')
-  const label = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').replace(/\bid\b/gi, 'ID')
-  return label.charAt(0).toUpperCase() + label.slice(1)
-}
-
-type PlanField = { path: string[]; value: string | string[] }
-
-function planFields(value: unknown, path: string[], currency: unknown): PlanField[] {
-  const key = path.at(-1) ?? ''
-  if (/password|secret|token|private.?key|api.?key|credential|signature/i.test(key)) return []
-  if (value == null) return value === null ? [{ path, value: 'Not set' }] : []
-  if (typeof value === 'boolean') return [{ path, value: value ? 'Yes' : 'No' }]
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    const formatted = /Paise$/i.test(key) ? formatTransactionAmount(value / 100, currency)
-      : /Percent$/i.test(key) ? `${value}%` : String(value)
-    return [{ path, value: formatted }]
-  }
-  if (Array.isArray(value)) {
-    if (!value.length) return [{ path, value: 'None' }]
-    if (value.every((item) => typeof item === 'string')) return [{ path, value }]
-    return value.flatMap((item, index) => planFields(item, [...path, String(index + 1)], currency))
-  }
-  if (typeof value === 'object' || /At$/.test(key)) {
-    const date = dateOf(value)
-    if (date) return [{ path, value: planDateFormat.format(date) }]
-  }
-  if (typeof value === 'string') return [{ path, value: value.trim() || 'Not set' }]
-  if (typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
-    return Object.entries(value).flatMap(([name, item]) => planFields(item, [...path, name], currency))
-  }
-  return []
-}
-
-function PlanSection({ title, fields, icon: Icon, emptyMessage }: {
-  title: string; fields: PlanField[]; icon?: LucideIcon; emptyMessage?: string
-}) {
-  if (!fields.length && !emptyMessage) return null
-  return <section className="membership-plan-section">
-    <h3>{Icon && <Icon size={15} aria-hidden="true" />}{title}</h3>
-    {fields.length ? <dl className="membership-plan-fields">
-      {fields.map(({ path, value }) => <div key={JSON.stringify(path)}>
-        <dt>{path.map((key, index) => labelFor(key, index === 0)).join(' / ')}</dt>
-        <dd>{Array.isArray(value) ? <ul className="membership-field-list">
-          {value.map((item, index) => <li key={index}>{item.trim() || 'Not set'}</li>)}
-        </ul> : value}</dd>
-      </div>)}
-    </dl> : <p className="membership-plan-empty">{emptyMessage}</p>}
-  </section>
-}
 
 function planName({ plan }: BusinessPlan) {
   return recordText(plan, 'name', 'title') || plan.id
@@ -123,53 +34,59 @@ function PlanPaymentStatus({ paymentStatus }: { paymentStatus: BusinessPlan['pay
     className={paymentStatus === 'active' ? 'approval-status' : 'approval-status plan-status-inactive'}>{payment.badge}</span>
 }
 
-function MembershipPlan({ record }: { record: BusinessPlan }) {
-  const { plan, paymentStatus } = record
-  const name = planName(record)
-  const planType = recordText(plan, 'planType')
-  const priceKey = priceKeys.find((key) => typeof plan[key] === 'number' && Number.isFinite(plan[key]))
-  const price = paymentPrice(record)
-  const savedFields = (key: string) => planFields(plan[key], [key], plan.currency)
-  const discounts = discountKeys.flatMap(savedFields)
-  const loyalty = loyaltyKeys.flatMap(savedFields)
-  const otherFields: PlanField[] = []
-  for (const field of Object.keys(plan).filter((key) => !managedFields.has(key)).flatMap(savedFields)) {
-    const labels = field.path.map((key) => labelFor(key, false)).join(' ')
-    if (/\b(?:discounts?|cashback)\b/i.test(labels)) discounts.push(field)
-    else if (/\b(?:loyalty|benefits?|rewards?)\b/i.test(labels)) loyalty.push(field)
-    else otherFields.push(field)
-  }
+const headings = ['Business Name', 'Members', 'Status']
+const missing = 'Not provided'
+const percentage = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 })
+function percent(value?: number) {
+  return value === undefined ? missing : percentage.format(value) + '%'
+}
 
-  return <article className="membership-plan">
-    <header className="membership-plan-heading">
-      <div className="membership-plan-title">
-        <BusinessRecordLogo business={plan} name={name} />
-        <h2>{name}</h2>
-      </div>
-      <dl className="membership-plan-summary">
-        {planType && <div><dt>Plan type</dt><dd>{labelFor(planType, false)}</dd></div>}
-        {price && priceKey && <div>
-          <dt>{labelFor(priceKey)}</dt><dd className="membership-plan-header-price">{price}</dd>
-        </div>}
-        <div><dt>Members</dt><dd>{record.members ?? dash}</dd></div>
-        <div><dt>Payment status</dt><dd><PlanPaymentStatus paymentStatus={paymentStatus} /></dd></div>
+function configuration(record: BusinessPlan) {
+  const { plan } = record
+  const rewards = planRewards(plan)
+  const duration = plan.validity
+  const validity = typeof duration === 'string' ? duration.trim()
+    : duration?.value != null && typeof duration.unit === 'string'
+      ? [duration.value, duration.unit].join(' ') : ''
+  const money = (amount: unknown) => typeof amount === 'number' && Number.isFinite(amount)
+    ? formatTransactionAmount(amount / 100, plan.currency) : missing
+  return {
+    ...rewards,
+    fee: paymentPrice(record) || missing,
+    validity: validity || missing,
+    minimum: money(plan.minimumBillPaise),
+    target: money(plan.rewardTerms?.annualSpendingTargetPaise),
+  }
+}
+
+function MembershipPlan({ record, showName }: { record: BusinessPlan; showName: boolean }) {
+  const config = configuration(record)
+  const fields = [
+    ['Membership fee', config.fee], ['Validity', config.validity],
+    ['Maximum discount', percent(config.maximum)], ['Minimum purchase amount', config.minimum],
+    ['Annual spending target', config.target],
+  ]
+  return <article className="plan-config">
+    {showName && <h2>{planName(record)}</h2>}
+    <section>
+      <h3><WalletCards size={18} aria-hidden="true" />Membership Details</h3>
+      <dl className="plan-values">
+        {fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
       </dl>
-    </header>
-    <div className="membership-plan-sections">
-      <div className="membership-plan-panels">
-        <PlanSection title="Discount Configuration" icon={Tags} fields={discounts} emptyMessage="No discount settings saved." />
-        <PlanSection title="Loyalty Conditions" icon={ListChecks} fields={loyalty} emptyMessage="No loyalty conditions saved." />
+    </section>
+    <section>
+      <h3><Tags size={18} aria-hidden="true" />Reward Structure</h3>
+      <div className="plan-rewards">
+        {[config.spend, config.loyalty].map((reward) => <div key={reward.name}>
+          <h4>{reward.name}</h4>
+          <dl>
+            <div><dt>Reward allocation</dt><dd>{percent(reward.allocation)}</dd></div>
+            <div><dt>Maximum discount</dt><dd>{percent(reward.maximum)}</dd></div>
+            <div><dt>Discount per {reward.unit}</dt><dd>{percent(reward.increment)}</dd></div>
+          </dl>
+        </div>)}
       </div>
-      <PlanSection title="Branches" icon={MapPin} fields={savedFields('branches')} emptyMessage="No branch details saved." />
-      {detailGroups.map(({ title, keys }) => <PlanSection key={title} title={title} fields={keys.flatMap((key) => {
-        if (key === priceKey || (key === 'title' && recordText(plan, 'title') === name) || (key === 'planType' && planType)) return []
-        if (key === 'price' && typeof plan.price === 'number' && Number.isFinite(plan.price)) {
-          return [{ path: ['Legacy price'], value: formatTransactionAmount(plan.price, plan.currency) }]
-        }
-        return savedFields(key)
-      })} />)}
-      <PlanSection title="Other saved fields" fields={otherFields} />
-    </div>
+    </section>
   </article>
 }
 
@@ -203,11 +120,13 @@ const dash = '\u2014'
 
 function exportPlans(records: BusinessPlan[]) {
   const rows = [
-    ['Business Name', 'Plan', 'Base Price', 'Members', 'Status'],
-    ...records.map((record) => [
-      record.businessName || record.businessId, planName(record), paymentPrice(record),
-      String(record.members ?? ''), planPaymentLabels[record.paymentStatus].badge,
-    ]),
+    ['Business Name', 'Plan', 'Membership Fee', 'Spend Rewards', 'Loyalty Streak', 'Maximum Discount', 'Members', 'Status'],
+    ...records.map((record) => {
+      const config = configuration(record)
+      return [record.businessName || record.businessId, planName(record), config.fee,
+        percent(config.spend.allocation), percent(config.loyalty.allocation), percent(config.maximum),
+        String(record.members ?? ''), planPaymentLabels[record.paymentStatus].badge]
+    }),
   ]
   const csv = rows.map((row) => row.map((value) => {
     const safe = /^\s*[=+@-]/.test(value) ? "'" + value : value
@@ -255,7 +174,7 @@ function MembershipDirectory({ feed }: { feed?: MembershipPlanFeed }) {
     setParams(next, { replace: key !== 'page' })
   }
 
-  return <section className="business-section membership-directory" aria-label="Membership monitoring">
+  return <section className="business-section membership-directory" aria-label="Membership Plans">
     <dl className="plan-metrics">
       {summary.map(({ label, icon: Icon, value }) => <div key={label}>
         <dt><Icon size={18} aria-hidden="true" />{label}</dt><dd>{value}</dd>
@@ -281,7 +200,7 @@ function MembershipDirectory({ feed }: { feed?: MembershipPlanFeed }) {
       {matches.length > 0 ? <>
         <div className="businesses-table-wrap">
           <table className="businesses-table membership-table" aria-label="Business membership plans">
-            <thead><tr>{['Business Name', 'Base Price', 'Members', 'Status'].map((heading) =>
+            <thead><tr>{headings.map((heading) =>
               <th key={heading} scope="col">{heading}</th>)}</tr></thead>
             <tbody>{matches.slice(offset, offset + pageSize).map((record) => {
               const name = record.businessName || record.businessId
@@ -294,7 +213,6 @@ function MembershipDirectory({ feed }: { feed?: MembershipPlanFeed }) {
                     <strong>{name}</strong><small>{planName(record)}</small>
                   </Link>
                 </div></td>
-                <td>{paymentPrice(record) || dash}</td>
                 <td>{record.members ?? dash}</td>
                 <td><PlanPaymentStatus paymentStatus={record.paymentStatus} /></td>
               </tr>
@@ -321,18 +239,17 @@ function MembershipDetails({ group, feed }: { group?: BusinessPlans; feed?: Memb
   const plans = [...(group?.plans ?? [])].sort((a, b) => Number(b.plan.id === state?.planId) - Number(a.plan.id === state?.planId))
   return <section className="admin-section business-section membership-detail-page">
     <Link className="businesses-back-link" to={{ pathname: '/membership-plans', search: params.toString() }}>
-      <ArrowLeft size={16} aria-hidden="true" /> Back to Membership monitoring
+      <ArrowLeft size={16} aria-hidden="true" /> Back to Membership Plans
     </Link>
     <header className="business-detail-header membership-detail-heading">
       {group && <BusinessRecordLogo business={group.business} fallback={group.plans[0].plan} name={group.name} showPlaceholder />}
       <div>
         <h1>{group && group.name !== group.business.id ? group.name : 'Membership details'}</h1>
-        {group && <dl className="membership-business-reference"><div><dt>Business ID</dt><dd>{group.business.id}</dd></div></dl>}
       </div>
     </header>
     <MembershipFeedStatus feed={feed} />
     {group ? <div className="membership-detail-plans">
-      {plans.map((record) => <MembershipPlan key={record.plan.id} record={record} />)}
+      {plans.map((record) => <MembershipPlan key={record.plan.id} record={record} showName={plans.length > 1} />)}
     </div> : feed && !feed.loading && !feed.errors.length && <p>No membership plans found for this business.</p>}
   </section>
 }

@@ -1,10 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ChevronRight, Search, Trash2 } from 'lucide-react'
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import type { QueryDocumentSnapshot } from 'firebase/firestore'
-import { deleteBusiness } from './services/deleteBusiness'
+import { useEffect, useState } from 'react'
+import { ArrowLeft, ChevronRight, Search } from 'lucide-react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { BusinessRecordDetails, BusinessRecordLogo } from './BusinessApprovals'
-import { businessReviewStatus, firebaseError, isRemovedBusiness, isReviewedBusiness, watchBusinessRecord, watchReviewedBusinesses } from './services/businessApplications'
+import { businessReviewStatus, isRemovedBusiness, isReviewedBusiness, watchBusinessRecord, watchReviewedBusinesses } from './services/businessApplications'
 import type { BusinessApplication, ReviewedBusinessRecord } from './services/businessApplications'
 import { dateOf, recordText, registrationKey, watchRecords } from './services/liveRecords'
 import type { LiveFeed } from './services/liveRecords'
@@ -36,7 +34,6 @@ function BusinessStatus({ business }: { business: BusinessApplication }) {
 }
 
 function BusinessesDirectory() {
-  const { state } = useLocation()
   const [reviewed, setReviewed] = useState<ReviewedBusinessRecord[]>()
   const [reviewedError, setReviewedError] = useState('')
   const [feed, setFeed] = useState<LiveFeed>()
@@ -86,7 +83,6 @@ function BusinessesDirectory() {
 
   return <section className="admin-section business-section businesses-directory">
     <h1>Businesses</h1>
-    {typeof state?.deletedBusiness === 'string' && <p role="status">{state.deletedBusiness} was deleted.</p>}
     <div className="businesses-controls">
       <label className="businesses-search">
         <span>Search businesses</span>
@@ -151,74 +147,18 @@ function BusinessesDirectory() {
   </section>
 }
 
-function DeleteBusinessDialog({ selected, close }: { selected: QueryDocumentSnapshot; close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const [confirmation, setConfirmation] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const navigate = useNavigate()
-  const [params] = useSearchParams()
-  const name = recordText(selected.data(), 'businessName', 'name') || selected.id
-  useEffect(() => {
-    const element = dialog.current!
-    element.showModal()
-    return () => element.close()
-  }, [])
-
-  async function remove() {
-    if (saving || confirmation.trim() !== name) return
-    setSaving(true)
-    setError('')
-    try {
-      await deleteBusiness(selected)
-      if (dialog.current) {
-        navigate({ pathname: '/businesses', search: params.toString() }, {
-          replace: true, state: { deletedBusiness: name },
-        })
-      }
-    } catch (failure) {
-      setError(firebaseError(failure))
-      setSaving(false)
-    }
-  }
-
-  return <dialog ref={dialog} className="business-delete-dialog" aria-labelledby="delete-business-title"
-    aria-describedby="delete-business-description" onCancel={(event) => {
-      event.preventDefault()
-      if (!saving) close()
-    }}>
-    <h2 id="delete-business-title">Delete {name}?</h2>
-    <small>Business ID {selected.id}</small>
-    <p id="delete-business-description">This permanently deletes the business, registration, KYC records, membership plans and bank details from Firestore. Transactions, subscriptions and audit history will be kept. This cannot be undone.</p>
-    <form onSubmit={(event) => { event.preventDefault(); void remove() }}>
-      <label>Type <strong>{name}</strong> to confirm
-        <input autoComplete="off" value={confirmation} disabled={saving} onChange={(event) => setConfirmation(event.target.value)} />
-      </label>
-      {error && <p role="alert">Could not delete the business. {error}</p>}
-      <div className="business-delete-actions">
-        <button className="approval-cancel" type="button" disabled={saving} onClick={close}>Cancel</button>
-        <button className="business-delete-confirm" type="submit" disabled={saving || confirmation.trim() !== name}>
-          {saving ? 'Deleting…' : 'Permanently delete'}
-        </button>
-      </div>
-    </form>
-  </dialog>
-}
-
 function BusinessDetailsPage({ businessId }: { businessId: string }) {
-  const [snapshot, setSnapshot] = useState<QueryDocumentSnapshot>()
-  const [selected, setSelected] = useState<QueryDocumentSnapshot>()
-  const business: BusinessApplication | undefined = snapshot && { ...snapshot.data(), businessId }
+  const [business, setBusiness] = useState<BusinessApplication>()
   const [error, setError] = useState('')
   const [params] = useSearchParams()
 
   useEffect(() => {
     if (businessId.includes('/')) return
-    return watchBusinessRecord(businessId, (_, current) => {
-      setSnapshot(current)
+    return watchBusinessRecord(businessId, (current) => {
+      setBusiness({ ...current, businessId })
       setError('')
     }, (message) => {
-      setSnapshot(undefined)
+      setBusiness(undefined)
       setError(message)
     })
   }, [businessId])
@@ -236,11 +176,7 @@ function BusinessDetailsPage({ businessId }: { businessId: string }) {
       {available && <BusinessRecordLogo business={business} name={name} />}
       <div><h1>{name}</h1>{available && <p>{businessCategory(business)}</p>}</div>
       {available && <BusinessStatus business={business} />}
-      {available && snapshot && <button type="button" className="business-delete" onClick={() => setSelected(snapshot)}>
-        <Trash2 size={15} aria-hidden="true" /> Delete business
-      </button>}
     </div>
-    {selected && <DeleteBusinessDialog selected={selected} close={() => setSelected(undefined)} />}
     {businessId.includes('/') ? <p>Business not found.</p>
       : error ? <p role="alert">Could not load this business. {error}</p>
         : !business ? <p role="status">Loading business details…</p>

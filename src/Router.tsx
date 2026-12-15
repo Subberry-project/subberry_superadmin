@@ -4,6 +4,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import App from './App'
 import { AdminLayout } from './AdminLayout'
 import { pages } from './adminPages'
+import { useBankQueue } from './useBankQueue'
 import { auth } from './services/firebase'
 import { firebaseError, loadBusinessApplications, watchPendingChanges } from './services/businessApplications'
 import type { BusinessApplication } from './services/businessApplications'
@@ -31,7 +32,7 @@ export default function Router() {
       // The callable authorizes access using the signed-in Firebase user's ID token.
       if (authorizedUid !== user.uid) setAccess({ kind: 'checking' })
       void user.getIdTokenResult().then(({ claims }) => {
-        if (claims.role !== 'Super Admin' || claims.isActive !== true) {
+        if (user.isAnonymous || claims.role !== 'Super Admin' || claims.isActive !== true) {
           throw new Error('An active Super Admin account is required.')
         }
         return loadBusinessApplications()
@@ -55,6 +56,7 @@ export default function Router() {
   }, [])
 
   const allowed = access.kind === 'allowed'
+  const bankQueue = useBankQueue(allowed ? auth.currentUser?.uid : undefined)
   useEffect(() => {
     if (!allowed) return
     const user = auth.currentUser
@@ -94,9 +96,9 @@ export default function Router() {
     {pages.flatMap((page) => (page.path === '/businesses' ? [page.path, '/businesses/:businessId']
       : page.path === '/customers' ? [page.path, '/customers/:customerId']
         : page.path === '/membership-plans' ? ['/membership-plans/:businessId?']
-          : page.path === '/transactions' ? ['/transactions/:transactionId?'] : [page.path])
+          : page.path === '/transactions' ? ['/transactions/:transactionId?', '/transactions/monthly-summary', '/transactions/business/:businessId'] : [page.path])
       .map((path) => <Route key={path} path={path} element={access.kind === 'allowed'
-      ? <AdminLayout page={page} email={access.email} fullName={access.fullName} applications={access.applications} queueError={access.queueError}
+      ? <AdminLayout page={page} email={access.email} fullName={access.fullName} applications={access.applications} queueError={access.queueError} bankQueue={bankQueue}
         onProfileUpdated={(fullName, email) => {
           setAccess((current) => current.kind === 'allowed' ? { ...current, fullName, email } : current)
         }} onReviewed={(businessId) => {

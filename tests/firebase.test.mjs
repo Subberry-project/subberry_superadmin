@@ -6,10 +6,11 @@ import { deleteApp, initializeApp } from 'firebase/app'
 import { getFirestore, terminate } from 'firebase/firestore'
 import { connectFirestoreEmulator, doc, getFirestore as getWriteClient, setDoc } from 'firebase/firestore/lite'
 import ts from 'typescript'
+import { loadEnv } from 'vite'
 
 test('the portal keeps Auth and Functions settings and targets Mumbai for Firestore reads and writes', async () => {
   const source = readFileSync(new URL('../src/services/firebase.ts', import.meta.url), 'utf8')
-  const { outputText } = ts.transpileModule(source, {
+  const { outputText } = ts.transpileModule(source.replaceAll('import.meta.env', 'env'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
   })
   const modules = {
@@ -19,7 +20,8 @@ test('the portal keeps Auth and Functions settings and targets Mumbai for Firest
     'firebase/functions': { getFunctions: (app, region) => ({ app, region }) },
   }
   const services = {}
-  new Function('require', 'exports', outputText)((name) => modules[name], services)
+  const env = loadEnv('test', process.cwd(), 'VITE_FIREBASE_')
+  new Function('require', 'exports', 'env', outputText)((name) => modules[name], services, env)
 
   let commit
   const server = createServer(async (request, response) => {

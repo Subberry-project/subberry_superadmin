@@ -1,10 +1,12 @@
 ﻿import { useEffect, useId, useState } from 'react'
+import type { BankQueue } from './useBankQueue'
+import { isEditedApplication } from './services/businessApplications'
 import type { ReactNode } from 'react'
 import { Check, ClipboardList, ExternalLink, FileText, Landmark } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { auth } from './services/firebase'
 import { dateOf, matchesRegistration, registrationKey } from './services/liveRecords'
-import { businessReviewStatus, firebaseError, loadApprovedBankSummary, loadBusinessBankReview, loadBusinessBankReviews, readBusinessFileMetadata, requestKycDocument, requestKycDocumentUrl, resolveBusinessFileUrl, submitBusinessBankReview, submitBusinessReview, watchBusinessPaymentVerification, watchBusinessRecord, watchSubmittedBusinessDetails } from './services/businessApplications'
+import { businessReviewStatus, firebaseError, loadApprovedBankSummary, loadBusinessBankReview, bankReviewStatus, readBusinessFileMetadata, requestKycDocument, requestKycDocumentUrl, resolveBusinessFileUrl, submitBusinessBankReview, submitBusinessReview, watchBusinessPaymentVerification, watchBusinessRecord, watchSubmittedBusinessDetails } from './services/businessApplications'
 import type { ApprovedBankSummary, BankReviewSummary, BusinessApplication, ReviewDecision, SubmittedBusinessDetails } from './services/businessApplications'
 
 const logoFields = /^(?:(?:business)?logo(?:image)?|(?:business)?image)(?:uri|url|path|storagepath|downloadurl)?$/i
@@ -823,7 +825,24 @@ export function BusinessRecordDetails({ application, reviewingApplication = fals
   }} />
 }
 
-function ApprovalCard({ application, onReviewed }: {
+// A successful review removes the item from Firebase's pending queue. Keep it
+// read-only in this view without changing the shared pending count.
+function useReviewedRows<T>(pending: T[], keyOf: (item: T) => string) {
+  const [approved, setApproved] = useState(new Map<string, { item: T; index: number }>())
+  const rows = pending.filter((item) => !approved.has(keyOf(item)))
+  for (const { item, index } of [...approved.values()].sort((a, b) => a.index - b.index)) {
+    rows.splice(index, 0, item)
+  }
+  return {
+    rows,
+    isApproved: (item: T) => approved.has(keyOf(item)),
+    markApproved: (item: T, index: number) =>
+      setApproved((previous) => new Map(previous).set(keyOf(item), { item, index })),
+  }
+}
+
+function ApprovalCard({ application, approved, onReviewed }: {
+  approved: boolean
   application: BusinessApplication; onReviewed: (businessId: string, title: string, decision: ReviewDecision) => void
 }) {
   const { businessId, id, applicationId, registrationRevision } = application
@@ -866,7 +885,6 @@ function ApprovalCard({ application, onReviewed }: {
 
   async function review(decision: ReviewDecision) {
     if (!businessId || reviewDisabled || (decision === 'rejected' && !reason.trim())) return
-    if (decision === 'approved' && !window.confirm(`Approve and publish ${title}? This makes the business visible in Subberry.`)) return
     setReviewing(decision)
     setApprovalError('')
     try {
@@ -883,12 +901,12 @@ function ApprovalCard({ application, onReviewed }: {
     <div className="approval-heading">
       <BusinessRecordLogo business={details} name={title} />
       <div><h3>{title}</h3>{identifier && <small>Business ID {identifier}</small>}</div>
-      <span className="approval-status">Pending</span>
+      <span className="approval-status">{approved ? 'Approved' : 'Pending'}</span>
     </div>
     <BusinessRecordDetails application={{ ...details, createdAt }} sourceRecords={[application, record]} reviewingApplication />
-    <div className="approval-actions">
+    {!approved && <div className="approval-actions">
       {recordError && <p role="status">Firestore business details could not be loaded. {recordError}</p>}
-      {changed && <p role="alert">This application has changed. Reload the review queue before submitting a decision.</p>}
+      {changed && !reviewing && <p role="alert">This application has changed. Reload the review queue before submitting a decision.</p>}
       {approvalError && <p className="admin-error" role="alert">{approvalError}</p>}
       {showRejection ? <form className="approval-rejection" onSubmit={(event) => {
         event.preventDefault()
@@ -911,7 +929,7 @@ function ApprovalCard({ application, onReviewed }: {
           <Check size={17} aria-hidden="true" /> {reviewing === 'approved' ? 'Publishing…' : 'Approve and publish'}
         </button>
       </div>}
-    </div>
+    </div>}
   </li>
 }
 
@@ -936,11 +954,8 @@ function bankReviewDetails(account: Record<string, unknown>) {
   return { values, extra }
 }
 
-function bankReviewStatus(request: Record<string, unknown>) {
-  return displayValue(getField(request, 'bankReviewStatus', 'bankVerificationStatus', 'bankAccountStatus', 'reviewStatus'))
-}
-
-function BankVerificationCard({ request, onDecision }: {
+function BankVerificationCard({ request, approved, onDecision }: {
+  approved: boolean
   request: BankReviewSummary; onDecision: (name: string, decision: ReviewDecision) => void
 }) {
   const [saving, setSaving] = useState<ReviewDecision>()
@@ -952,7 +967,7 @@ function BankVerificationCard({ request, onDecision }: {
   const [detailsResult, setDetailsResult] = useState<{ attempt: number; account?: Record<string, unknown>; error?: string }>()
   const { businessId, reference } = request
   const name = request.businessName.trim() || businessId
-  const status = saved || bankReviewStatus(request) || 'Pending'
+  const status = approved ? 'Approved' : saved || bankReviewStatus(request) || 'Pending'
   const submitted = detailValue(getField(request, 'submittedAt', 'createdAt'))
   const result = detailsResult?.attempt === detailsAttempt ? detailsResult : undefined
   const details = result?.account
@@ -960,6 +975,7 @@ function BankVerificationCard({ request, onDecision }: {
   const hasDetails = Object.keys(values).length > 0 || extra.length > 0
 
   useEffect(() => {
+    if (approved) return
     let active = true
     void loadBusinessBankReview({ businessId, reference }).then((account) => {
       if (active) setDetailsResult({ attempt: detailsAttempt, account })
@@ -967,11 +983,10 @@ function BankVerificationCard({ request, onDecision }: {
       if (active) setDetailsResult({ attempt: detailsAttempt, error: firebaseError(failure) })
     })
     return () => { active = false }
-  }, [businessId, reference, detailsAttempt])
+  }, [businessId, reference, detailsAttempt, approved])
 
   async function decide(decision: ReviewDecision) {
     if (saving || saved || (decision === 'approved' && !hasDetails) || (decision === 'rejected' && !reason.trim())) return
-    if (decision === 'approved' && !window.confirm(`Approve the bank account submitted by ${name}?`)) return
     setSaving(decision)
     setError('')
     try {
@@ -1000,7 +1015,7 @@ function BankVerificationCard({ request, onDecision }: {
     </div>
     <div className="approval-groups">
       <section className="approval-group">
-        {saved === 'approved' ? <ApprovedBankDetails businessId={businessId} /> : <>
+        {approved ? <ApprovedBankDetails businessId={businessId} /> : <>
           <h4>Submitted bank details</h4>
           {details && <KycFields fields={bankReviewFields.filter(([, key], index) =>
             index < bankFields.length || Object.hasOwn(values, key)
@@ -1013,7 +1028,7 @@ function BankVerificationCard({ request, onDecision }: {
         </>}
       </section>
     </div>
-    <div className="approval-actions">
+    {!approved && <div className="approval-actions">
       {error && <p role="alert">{error}</p>}
       {!saved && result && !hasDetails && <button type="button" className="approval-cancel" disabled={Boolean(saving)}
         onClick={() => setDetailsAttempt((attempt) => attempt + 1)}>Retry loading bank details</button>}
@@ -1037,93 +1052,90 @@ function BankVerificationCard({ request, onDecision }: {
           {saving === 'approved' ? 'Approving…' : 'Approve'}
         </button>
       </div>)}
-    </div>
+    </div>}
   </li>
 }
 
-function BankVerificationQueue() {
-  const [requests, setRequests] = useState<Awaited<ReturnType<typeof loadBusinessBankReviews>>>()
-  const [error, setError] = useState('')
-  const [refreshCount, setRefreshCount] = useState(0)
+function BankVerificationQueue({ queue, onApproved }: { queue?: BankQueue; onApproved: (message: string) => void }) {
+  const requests = queue?.requests
+  const error = queue?.error
   const [notice, setNotice] = useState('')
-  const pendingRequests = requests?.filter((request) =>
-    !['approved', 'rejected', 'verified', 'cancelled', 'canceled'].includes(fieldKey(bankReviewStatus(request))))
-
-  useEffect(() => {
-    let active = true
-    let loading = false
-    async function refresh() {
-      if (loading || document.visibilityState === 'hidden') return
-      loading = true
-      try {
-        const records = await loadBusinessBankReviews()
-        if (!active) return
-        setRequests(records)
-        setError('')
-      } catch (reason) {
-        if (active) setError(firebaseError(reason))
-      } finally {
-        loading = false
-      }
-    }
-    void refresh()
-    const interval = window.setInterval(refresh, 15_000)
-    window.addEventListener('focus', refresh)
-    document.addEventListener('visibilitychange', refresh)
-    return () => {
-      active = false
-      window.clearInterval(interval)
-      window.removeEventListener('focus', refresh)
-      document.removeEventListener('visibilitychange', refresh)
-    }
-  }, [refreshCount])
+  const reviews = useReviewedRows(requests ?? [], (request) => JSON.stringify([request.businessId, request.reference]))
 
   return <section aria-labelledby="bank-verification-title">
     <div className="approval-queue-options">
       <h2 id="bank-verification-title">Bank verification requests</h2>
-      <button type="button" onClick={() => setRefreshCount((count) => count + 1)}>Refresh</button>
+      <button type="button" disabled={!queue} onClick={() => queue?.refresh()}>Refresh</button>
     </div>
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">Could not load bank verification requests. {error}</p>}
-    {pendingRequests?.length ? <ul className="approval-list">
-      {pendingRequests.map((request) => <BankVerificationCard
+    {reviews.rows.length ? <ul className="approval-list">
+      {reviews.rows.map((request, index) => <BankVerificationCard
         key={JSON.stringify([request.businessId, request.reference])}
+        approved={reviews.isApproved(request)}
         request={request} onDecision={(name, decision) => {
-          setNotice(`Bank account ${decision} for ${name}.`)
-          setRefreshCount((count) => count + 1)
+          if (decision === 'approved') {
+            setNotice('')
+            reviews.markApproved(request, index)
+            onApproved(`Bank account approved for ${name}.`)
+          } else setNotice(`Bank account rejected for ${name}.`)
+          queue?.reviewed(request)
         }} />)}
     </ul> : !error && <p role="status">{!requests ? 'Loading bank verification requests…'
-      : requests.length ? 'No pending bank verification requests. The portal filtered out the returned requests based on their saved statuses.'
-        : 'No pending bank verification requests. Firebase returned an empty queue.'}</p>}
+      : 'No pending bank verification requests.'}</p>}
   </section>
 }
 
-export function BusinessApprovals({ applications, onReviewed, queueError }: {
+export function BusinessApprovals({ applications, onReviewed, queueError, bankQueue }: {
+  bankQueue?: BankQueue
   applications: BusinessApplication[]; onReviewed: (businessId: string) => void; queueError?: string
 }) {
   const [notice, setNotice] = useState('')
-  const [bankVerification, setBankVerification] = useState(false)
-  const [params] = useSearchParams()
+  const bankCount = bankQueue?.requests?.length ?? 0
+  const [toast, setToast] = useState<{ message: string }>()
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(undefined), 4000)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+  const [params, setParams] = useSearchParams()
+  const queue = params.get('queue')
+  const bankVerification = queue === 'bank'
   const selectedId = params.get('businessId')
+  const filtered = queue === 'new' || queue === 'edited'
+  const heading = queue === 'edited' ? 'Edited business requests' : queue === 'new' ? 'New business applications' : 'Pending business applications'
+  const reviews = useReviewedRows(applications, (item) => JSON.stringify([item.businessId, registrationKey(item)]))
   const visibleApplications = selectedId
-    ? applications.filter((application) => (application.businessId || application.id || application.applicationId) === selectedId)
-    : applications
+    ? reviews.rows.filter((application) => (application.businessId || application.id || application.applicationId) === selectedId)
+    : filtered ? reviews.rows.filter((item) => isEditedApplication(item) === (queue === 'edited')) : reviews.rows
   return <div aria-label="Business review queues">
+    {toast && <div className="approval-toast" role="status">
+      <Check size={18} aria-hidden="true" />{toast.message}
+    </div>}
     <div className="approval-queue-options" aria-label="Review queue">
-      <button type="button" aria-pressed={!bankVerification} onClick={() => setBankVerification(false)}>Business applications</button>
-      <button type="button" aria-pressed={bankVerification} onClick={() => setBankVerification(true)}>Bank verification</button>
+      <button type="button" aria-pressed={!bankVerification} onClick={() => setParams({})}>
+        Business Applications{applications.length > 0 && <span className="queue-count">{applications.length}</span>}
+      </button>
+      <button type="button" aria-pressed={bankVerification} onClick={() => setParams({ queue: 'bank' })}>
+        Bank Verification{bankCount > 0 && <span className="queue-count">{bankCount}</span>}
+      </button>
     </div>
-    {bankVerification ? <BankVerificationQueue /> : <section aria-label="Pending business applications">
-    <h2>Pending business applications</h2>
-    {selectedId && <Link className="businesses-back-link" to="/business-approvals">View all pending applications</Link>}
+    {bankVerification ? <BankVerificationQueue queue={bankQueue} onApproved={(message) => setToast({ message })} /> : <section aria-label="Pending business applications">
+    <h2>{heading}</h2>
+    {(selectedId || filtered) && <Link className="businesses-back-link" to="/business-approvals">View all pending applications</Link>}
     {notice && <p role="status">{notice}</p>}
     {queueError && <p role="alert">Could not refresh business approvals. {queueError}</p>}
-    {visibleApplications.length === 0 ? !queueError && <p>{selectedId ? 'This application is no longer in the pending queue.' : 'No businesses are pending approval.'}</p> : <>
+    {visibleApplications.length === 0 ? !queueError && <p>{selectedId ? 'This application is no longer in the pending queue.' : 'No ' + heading.toLowerCase() + '.'}</p> : <>
       <ul className="approval-list">
         {visibleApplications.map((application, index) => <ApprovalCard
           key={JSON.stringify([application.businessId || application.id || application.applicationId || index, registrationKey(application)])}
+          approved={reviews.isApproved(application)}
           application={application} onReviewed={(businessId, title, decision) => {
-            setNotice(decision === 'approved' ? `${title} was approved and published.` : `${title} was rejected. The reason was saved.`)
+            if (decision === 'approved') {
+              setNotice('')
+              reviews.markApproved(application, reviews.rows.indexOf(application))
+              setToast({ message: `${title} was approved and published.` })
+            } else setNotice(`${title} was rejected. The reason was saved.`)
             onReviewed(businessId)
           }} />)}
       </ul></>}

@@ -4,14 +4,14 @@ import { ArrowLeft, ChevronRight, ReceiptText, UserRound, WalletCards, Wallet } 
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { customerProfileFields, resolveCustomer, watchCustomerProfile, watchSavedCustomer } from './services/customerProfiles'
 import type { CustomerProfileResult, SavedCustomer } from './services/customerProfiles'
-import { membershipActive, watchPurchasedMemberships } from './services/customerMemberships'
+import { customerMembershipStatus, membershipActive, membershipExpiry, watchPurchasedMemberships } from './services/customerMemberships'
 import { dateOf, recordText, registrationDate, watchCustomers } from './services/liveRecords'
 import type { LiveFeed, LiveRecord } from './services/liveRecords'
 import {
-  completedPurchase, customerCounts, joined, membershipDetails, membershipReceipts, purchaseDetails, totalSpent, watchMembershipReceipts,
+  completedPurchase, customerCounts, joined, membershipDetails, purchaseDetails, totalSpent,
   watchCustomerRecords, watchCustomerReferences,
 } from './services/customerActivity'
-import { transactionDate, transactionDetailsLocation } from './services/transactions'
+import { transactionDate } from './services/transactions'
 import './Customers.css'
 
 const dateFormat = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' })
@@ -48,15 +48,7 @@ function Table({ title, headings, children }: { title: string; headings: string[
   </div>
 }
 
-function ReceiptLinks({ rows }: { rows?: LiveRecord[] }) {
-  return rows?.length ? <>{rows.map((row) => <div key={row.id}>
-    <Link to={transactionDetailsLocation(row.id)}>{recordText(row, 'receiptNumber', 'receiptId', 'transactionId') || row.id}</Link>
-  </div>)}</> : dash
-}
-
 export function CustomerMemberships() {
-  const [payments, setPayments] = useState<LiveFeed>()
-  useEffect(() => watchMembershipReceipts(setPayments), [])
   const [feed, setFeed] = useState<LiveFeed>()
   const [profiles, setProfiles] = useState<LiveFeed>()
   const [params] = useSearchParams()
@@ -66,7 +58,6 @@ export function CustomerMemberships() {
   const from = dateOf(params.get('from'))
   const until = dateOf(params.get('until'))
   const active = params.get('status') === 'active'
-  const receipts = membershipReceipts(feed?.records ?? [], payments?.records ?? [])
   const rows = feed?.records?.filter((row) => {
     const date = registrationDate(row)
     return (!active || membershipActive(row)) && (!from || (date && date >= from)) && (!until || (date && date < until))
@@ -75,22 +66,19 @@ export function CustomerMemberships() {
   return <section className="admin-section customers-page">
     {(active || from || until) && <p>{active ? 'Active memberships' : 'Memberships'} in the selected period <Link to="/customer-memberships">Show all</Link></p>}
     {profiles?.error && <p role="alert">Could not load customer names. {profiles.error}</p>}
-    {payments?.error && <p role="alert">Could not load payment receipts. {payments.error}</p>}
     {feed?.error ? <p role="alert">Could not load memberships. {feed.error}</p>
       : !rows ? <p role="status">Loading memberships...</p>
         : !rows.length ? <p>No matching customer memberships.</p>
-          : <Table title="Customer memberships" headings={['Customer', 'Business', 'Plan', 'Joined', 'Expiry', 'Status', 'Receipt']}>
+          : <Table title="Customer memberships" headings={['Customer', 'Business', 'Plan', 'Joined', 'Expiry', 'Status']}>
             {rows.map((row) => {
               const details = membershipDetails(row)
               return <tr key={row.id}>
-                <td>{row.customerId ? <Link to={'/customers/' + encodeURIComponent(row.customerId)}>
-                  {names.get(row.customerId) || row.customerId}</Link> : dash}</td>
+                <td>{names.get(row.customerId) || row.customerId || dash}</td>
                 <td>{recordText(row, 'businessName', 'businessId') || dash}</td>
                 <td>{details.name || row.planId || dash}</td>
                 <td><DateValue date={details.joined} /></td>
                 <td><DateValue date={details.expiry} /></td>
                 <td><Status value={details.status} /></td>
-                <td>{!payments ? 'Loading…' : payments.error ? 'Unavailable' : <ReceiptLinks rows={receipts.get(row.id)} />}</td>
               </tr>
             })}
           </Table>}
@@ -108,13 +96,27 @@ function useActivity(customerId?: string) {
       stopTransactions()
     }
   }, [customerId])
+  // Expiry can change a customer's status without a Firestore write.
+  useEffect(() => {
+    if (!memberships?.records) return
+    const now = Date.now()
+    let nextExpiry = Infinity
+    for (const row of memberships.records) {
+      const expiry = membershipExpiry(row)?.getTime()
+      if (expiry && expiry > now && membershipActive(row)) nextExpiry = Math.min(nextExpiry, expiry)
+    }
+    if (!Number.isFinite(nextExpiry)) return
+    const timer = window.setTimeout(() => setMemberships((current) => current && { ...current }),
+      Math.min(nextExpiry - now, 2_147_483_647))
+    return () => window.clearTimeout(timer)
+  }, [memberships])
   const purchases = transactions?.records?.filter(completedPurchase)
   const errors = [memberships?.error, transactions?.error].filter(Boolean)
-  return { memberships, transactions, purchases, errors }
+  return { memberships, transactions, purchases, errors, statusFor: customerMembershipStatus(memberships) }
 }
 
-function DirectoryRow({ profile, memberships, purchases }: {
-  profile: LiveRecord; memberships: ReactNode; purchases: ReactNode
+function DirectoryRow({ profile, memberships, purchases, status }: {
+  profile: LiveRecord; memberships: ReactNode; purchases: ReactNode; status: string
 }) {
   const [saved, setSaved] = useState<SavedCustomer>()
   useEffect(() => watchSavedCustomer(profile.id, setSaved), [profile.id])
@@ -127,14 +129,14 @@ function DirectoryRow({ profile, memberships, purchases }: {
     </Link></td>
     <td>{memberships}</td>
     <td>{purchases}</td>
-    <td><Status value={customer?.status || ''} /><ChevronRight size={16} aria-hidden="true" /></td>
+    <td><Status value={status} /><ChevronRight size={16} aria-hidden="true" /></td>
   </tr>
 }
 
 function CustomerDirectory() {
   const [feed, setFeed] = useState<LiveFeed>()
   useEffect(() => watchCustomers(setFeed), [])
-  const { memberships, transactions, purchases, errors } = useActivity()
+  const { memberships, transactions, purchases, errors, statusFor } = useActivity()
   const membershipCounts = customerCounts(memberships?.records)
   const purchaseCounts = customerCounts(purchases)
   const customers = (feed?.records ?? []).map((profile) => ({ profile, ...customerProfileFields(profile) }))
@@ -147,15 +149,15 @@ function CustomerDirectory() {
       : feed.error ? <p role="alert">Could not load customer records. {feed.error}</p>
         : !customers.length ? <p>No customer profiles found.</p>
           : <Table title="Customer directory" headings={['Customer Name', 'Memberships', 'Total Purchases', 'Status']}>
-            {customers.map(({ profile }) => <DirectoryRow key={profile.id} profile={profile}
+            {customers.map(({ profile }) => <DirectoryRow key={profile.id} profile={profile} status={statusFor(profile.id)}
               memberships={membershipCounts ? membershipCounts.get(profile.id) ?? 0 : memberships ? dash : '…'}
               purchases={purchaseCounts ? purchaseCounts.get(profile.id) ?? 0 : transactions ? dash : '…'} />)}
           </Table>}
   </section>
 }
 
-function CustomerActivity({ customerId }: { customerId: string }) {
-  const { memberships, transactions, purchases, errors } = useActivity(customerId)
+function CustomerActivity({ activity }: { activity: ReturnType<typeof useActivity> }) {
+  const { memberships, transactions, purchases, errors } = activity
   const [references, setReferences] = useState<{ docs: Map<string, LiveRecord>; errors: string[] }>()
   const [history, setHistory] = useState(false)
   useEffect(() => watchCustomerReferences(memberships?.records ?? [], transactions?.records ?? [],
@@ -167,7 +169,6 @@ function CustomerActivity({ customerId }: { customerId: string }) {
     { label: 'Total Spent', icon: Wallet, value: purchases ? totalSpent(purchases) || dash : transactions ? dash : '…' },
   ]
   const selected = history ? transactions : memberships
-  const receipts = membershipReceipts(memberships?.records ?? [], transactions?.records ?? [])
   const dateFor = history ? transactionDate : joined
   const rows = [...(selected?.records ?? [])].sort((a, b) => (dateFor(b)?.getTime() ?? 0) - (dateFor(a)?.getTime() ?? 0))
   function businessName(row: LiveRecord) {
@@ -209,15 +210,14 @@ function CustomerActivity({ customerId }: { customerId: string }) {
                   <td><Status value={purchase.status} /></td>
                 </tr>
               })}
-            </Table> : <Table title="Memberships" headings={['Business Name', 'Plan', 'Current Tier', 'Discount', 'Joining Date', 'Expiry Date', 'Status', 'Receipt']}>
+            </Table> : <Table title="Memberships" headings={['Business Name', 'Plan', 'Current Tier', 'Discount', 'Joining Date', 'Expiry Date', 'Status']}>
               {rows.map((row) => {
                 const plan = references?.docs.get('businesses/' + row.businessId + '/plans/' + row.planId)
                 const membership = membershipDetails(row, plan)
                 return <tr key={row.membershipSource + ':' + row.id}>
-                  <td>{businessName(row)}</td><td>{membership.name || dash}</td><td>{membership.tier || dash}</td>
+                  <td>{businessName(row)}</td><td>{membership.name || dash}</td><td>{membership.tier}</td>
                   <td>{membership.discount || dash}</td><td><DateValue date={membership.joined} /></td>
                   <td><DateValue date={membership.expiry} /></td><td><Status value={membership.status} /></td>
-                  <td>{!transactions ? 'Loading…' : transactions.error ? 'Unavailable' : <ReceiptLinks rows={receipts.get(row.id)} />}</td>
                 </tr>
               })}
             </Table>}
@@ -238,23 +238,30 @@ function CustomerDetails({ customerId }: { customerId: string }) {
     {!validId ? <p>Customer profile not found.</p>
       : !result ? <p role="status">Loading customer profile…</p>
         : result.error ? <p role="alert">Could not load this customer profile. {result.error}</p>
-          : !customer ? <p>Customer profile not found.</p> : <>
-            <section className="admin-section customer-personal">
-              <div className="customer-detail-heading">
-                <CustomerInitials name={customer.name} /><h1>{customer.name || (result.checkingDetails ? 'Loading…' : 'Customer details')}</h1>
-                <Status value={customer.status} />
-              </div>
-              <dl className="customer-contact">
-                <div><dt>Email address</dt><dd>{customer.email}</dd></div>
-                <div><dt>Phone number</dt><dd>{customer.phone}</dd></div>
-                <div><dt>Registered</dt><dd><DateValue date={customer.registered} /></dd></div>
-                <div><dt>Customer ID</dt><dd>{customerId}</dd></div>
-              </dl>
-              {result.detailsError && <p role="alert">{result.detailsError}</p>}
-            </section>
-            <CustomerActivity customerId={customerId} />
-          </>}
+          : !customer ? <p>Customer profile not found.</p> : <CustomerOverview customerId={customerId} customer={customer} result={result} />}
   </section>
+}
+
+function CustomerOverview({ customerId, customer, result }: {
+  customerId: string; customer: NonNullable<CustomerProfileResult['customer']>; result: CustomerProfileResult
+}) {
+  const activity = useActivity(customerId)
+  return <>
+    <section className="admin-section customer-personal">
+      <div className="customer-detail-heading">
+        <CustomerInitials name={customer.name} /><h1>{customer.name || (result.checkingDetails ? 'Loading…' : 'Customer details')}</h1>
+        <Status value={activity.statusFor(customerId)} />
+      </div>
+      <dl className="customer-contact">
+        <div><dt>Email address</dt><dd>{customer.email}</dd></div>
+        <div><dt>Phone number</dt><dd>{customer.phone}</dd></div>
+        <div><dt>Registered</dt><dd><DateValue date={customer.registered} /></dd></div>
+        <div><dt>Customer ID</dt><dd>{customerId}</dd></div>
+      </dl>
+      {result.detailsError && <p role="alert">{result.detailsError}</p>}
+    </section>
+    <CustomerActivity activity={activity} />
+  </>
 }
 
 export function Customers() {

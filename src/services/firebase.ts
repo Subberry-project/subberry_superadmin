@@ -3,18 +3,24 @@ import { getAuth } from 'firebase/auth'
 import { getFirestore } from 'firebase/firestore'
 import { getFunctions } from 'firebase/functions'
 
-// Replace these placeholders with the configuration for your Firebase web app.
 const firebaseConfig = {
-  apiKey: "AIzaSyCxRq2n87FlHIxEWttCxSByxcN8VUnCRwE",
-  authDomain: "my-first-flutter-app-26c8e.firebaseapp.com",
-  projectId: "my-first-flutter-app-26c8e",
-  storageBucket: "my-first-flutter-app-26c8e.firebasestorage.app",
-  messagingSenderId: "720531210280",
-  appId: "1:720531210280:web:17d430aa271cfd9b8cb51d",
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+}
+
+const databaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID
+const region = import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION
+
+if (![...Object.values(firebaseConfig), databaseId, region].every(value => value?.trim())) {
+  throw new Error('Missing Firebase configuration. Set the variables listed in .env.example and restart Vite.')
 }
 
 const app = initializeApp(firebaseConfig)
 
 export const auth = getAuth(app)
-export const db = getFirestore(app, 'subberry-mumbai')
-export const functions = getFunctions(app, 'asia-south1')
+export const db = getFirestore(app, databaseId)
+export const functions = getFunctions(app, region)

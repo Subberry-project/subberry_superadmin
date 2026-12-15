@@ -1,11 +1,84 @@
-.transactions-table {
-  min-width: 700px;
-  table-layout: fixed;
+.transaction-tabs { display: flex; gap: clamp(12px, 3vw, 32px); border-bottom: 1px solid var(--border); margin-top: 14px; overflow-x: auto; }
+.transaction-tabs button, .tx-clear {
+  padding: 12px 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
 }
-.transactions-table th:first-child { width: 21%; }
-.transactions-table th:nth-child(2) { width: 15%; }
-.transactions-table th:nth-child(5) { width: 12%; }
-.transactions-table th:nth-child(6) { width: 17%; }
+.transaction-tabs button { border-bottom: 3px solid transparent; }
+.transaction-tabs button[aria-selected=true] { border-color: var(--primary); color: var(--heading); }
+.transaction-tabs button:focus-visible { outline-offset: -3px; }
+.transaction-directory .businesses-search { max-width: none; }
+.transaction-directory .businesses-controls { margin: 22px 0; }
+.transaction-directory .businesses-controls label { color: var(--muted); font-weight: 500; }
+.transaction-directory .businesses-controls :is(input[type=date], select, .businesses-search-input) {
+  min-height: 40px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--heading);
+  border-radius: 10px;
+  padding: 0 12px;
+  font: inherit;
+}
+.tx-clear { font-size: 13px; color: var(--primary-hover); }
+.tx-empty { text-align: center; padding: 42px 12px; color: var(--muted); border-block: 1px solid var(--border); }
+.tx-heading, .report-heading { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.tx-heading { justify-content: space-between; }
+.tx-summary-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 10px;
+  padding: 11px 16px;
+  background: var(--accent);
+  color: var(--heading);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.tx-summary-button:hover { background: var(--accent-soft); }
+.report-heading { margin-block: 20px; align-items: end; }
+.admin-shell .report-heading h1 { margin: 0 auto 0 0; overflow-wrap: anywhere; }
+.report-heading .plan-export { min-height: 40px; border-radius: 10px; }
+.report-heading label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+.report-heading :is(input, select) {
+  min-height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0 12px;
+  color: var(--heading);
+  background: var(--surface);
+  font: inherit;
+}
+.admin-shell .report-note { margin-block: 14px; font-size: 13px; color: var(--muted); }
+.payment-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 14px; margin: 0; }
+.payment-totals > div { padding: 20px; border: 1px solid var(--border); border-radius: 14px; }
+.payment-totals > div:last-child { background: var(--accent-soft); }
+.payment-totals dt { color: var(--muted); font-size: 13px; }
+.payment-totals dd { margin: 10px 0 0; font-weight: 600; font-size: clamp(18px, 1.7vw, 24px); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.monthly-payments { min-width: 640px; }
+.monthly-payments :is(th, td) { padding: 16px; font-variant-numeric: tabular-nums; }
+.monthly-payments :is(th, td):not(:first-child) { text-align: right; }
+.transaction-tabs + [role=tabpanel] { margin-top: 18px; }
+.transactions-table { min-width: 830px; }
+.transactions-table :is(th, td) { padding: 14px 12px; }
+.transactions-table th { white-space: nowrap; }
+.transactions-table td:first-child { max-width: 180px; }
+.admin-shell .approval-status.transaction-status { display: inline-block; margin: 0; color: var(--muted); background: var(--portal-background); }
+.admin-shell .transaction-status[data-status="Successful"] { background: var(--accent-soft); color: #385115; }
+.admin-shell .transaction-status[data-status="Pending"] { background: #fff5d8; color: #80530a; }
+.admin-shell .transaction-status[data-status="Failed"] { background: #feeaea; color: #991b1b; }
+.admin-shell .transaction-status[data-status="Refunded"] { background: #edf1ff; color: #374787; }
+@media (max-width: 660px) {
+  .transaction-directory .businesses-controls label { flex: 1 1 120px; min-width: 0; }
+  .transaction-directory .businesses-controls .businesses-search { flex-basis: 100%; }
+  .transaction-directory input[type=date] { width: 100%; min-width: 0; }
+}
 .transactions-table th:last-child { width: 42px; }
 .transactions-table td { overflow-wrap: anywhere; }
 .transactions-table .approval-status { white-space: normal; }
@@ -119,3 +192,52 @@
   }
   .transaction-summary-fields { width: 100%; }
 }
+.payment-range { position: relative; margin-left: auto; font-size: 13px; color: var(--muted); }
+.payment-range button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: var(--heading);
+  font: inherit;
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 7px;
+}
+.payment-range .range-trigger {
+  display: flex;
+  gap: 9px;
+  min-height: 40px;
+  margin-top: 6px;
+  padding-inline: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.range-popup {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 20;
+  width: min(318px, 100vw - 64px);
+  max-height: 75vh;
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  background: var(--surface);
+  box-shadow: 0 8px 32px var(--border);
+}
+.range-month, .range-actions, .range-shortcuts { display: flex; align-items: center; justify-content: space-between; }
+.range-month { color: var(--heading); font-size: 14px; }
+.range-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.range-days span { padding-block: 9px; font-size: 12px; }
+.range-days button { min-height: 33px; padding-inline: 0; }
+.range-days button[data-between=true], .payment-range button:enabled:hover { background: var(--accent-soft); }
+.range-days button[aria-pressed=true], .range-actions button:last-child { background: var(--accent); font-weight: 600; }
+.range-selection { margin-block: 10px; text-align: center; font-variant-numeric: tabular-nums; }
+.range-shortcuts { border-top: 1px solid var(--border); padding-top: 6px; font-size: 12px; flex-wrap: wrap; }
+.range-actions { justify-content: flex-end; gap: 6px; margin-top: 6px; }
+.range-actions button { padding-inline: 14px; }
+.range-actions button:disabled { opacity: .45; cursor: default; }

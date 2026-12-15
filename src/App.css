@@ -20,11 +20,7 @@
 
 .wordmark { display: flex; align-items: center; gap: 12px; font-size: 32px; font-weight: 700; letter-spacing: -1.5px; line-height: 1; }
 .wordmark-dot { color: var(--primary); }
-.brand-mark { display: grid; grid-template-columns: repeat(2, 11px); gap: 2px; rotate: -12deg; }
-.brand-mark i { background: var(--primary); width: 11px; height: 11px; border-radius: 80% 80% 30% 80%; }
-.brand-mark i:nth-child(2) { rotate: 90deg; }
-.brand-mark i:nth-child(3) { rotate: -90deg; }
-.brand-mark i:nth-child(4) { rotate: 180deg; }
+.brand-mark { display: block; flex: none; }
 
 .brand-content { margin: 80px 0; }
 .brand-content h2 { font-size: clamp(36px, 4.2vw, 60px); font-weight: 500; line-height: 1.05; letter-spacing: -.055em; }

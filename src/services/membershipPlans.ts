@@ -5,8 +5,12 @@ import type { LiveFeed, LiveRecord } from './liveRecords'
 import { amountInRupees, transactionPaymentStatus, transactionText } from './transactions'
 
 type PaymentStatus = 'active' | 'inactive' | 'checking' | 'unavailable'
-export type BusinessPlan = { businessId: string; businessName: string; business: LiveRecord; plan: LiveRecord; paymentStatus: PaymentStatus; members?: number }
-export type MembershipPlanFeed = { plans: BusinessPlan[]; loading: boolean; errors: string[]; paymentError?: string; memberError?: string }
+export type BusinessPlan = {
+  businessId: string; businessName: string; business: LiveRecord; plan: LiveRecord; paymentStatus: PaymentStatus; members?: number
+}
+export type MembershipPlanFeed = {
+  plans: BusinessPlan[]; loading: boolean; errors: string[]; paymentError?: string; memberError?: string
+}
 
 const completedStatuses = new Set(['captured', 'paid', 'success', 'succeeded', 'successful', 'completed'])
 const reversedStatuses = new Set(['refunded', 'fully_refunded', 'partially_refunded', 'reversed', 'chargeback'])
