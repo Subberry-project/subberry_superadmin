@@ -19,9 +19,10 @@ const detailsCallable = import.meta.env.VITE_BUSINESS_DETAILS_CALLABLE as string
 const listApplications = httpsCallable<Record<string, never>, { applications: BusinessApplication[] }>(
   functions,
   'listBusinessApplications',
+  { timeout: 15000 },
 )
 
-const listBankReviews = httpsCallable<Record<string, never>, unknown>(functions, 'listBusinessBankReviews')
+const listBankReviews = httpsCallable<Record<string, never>, unknown>(functions, 'listBusinessBankReviews', { timeout: 12000 })
 
 type BankReviewKey = { businessId: string; reference: string }
 
@@ -438,6 +439,19 @@ export async function loadBusinessApplications() {
     pending.set(JSON.stringify([id ?? pending.size, business.registrationRevision]), business)
   }
   return [...pending.values()]
+}
+
+export async function loadInitialApplications() {
+  try {
+    return { applications: await loadBusinessApplications(), queueError: undefined }
+  } catch (error) {
+    if (!(error instanceof FirebaseError) ||
+      !['functions/internal', 'functions/unavailable', 'functions/deadline-exceeded'].includes(error.code)) throw error
+    return {
+      applications: [],
+      queueError: firebaseError(error),
+    }
+  }
 }
 
 export function firebaseError(error: unknown) {

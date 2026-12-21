@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import ts from 'typescript'
+import { FirebaseError } from 'firebase/app'
 
 const source = readFileSync(new URL('../src/services/businessApplications.ts', import.meta.url), 'utf8')
 const { outputText } = ts.transpileModule(source.replaceAll('import.meta.env', '({})'), {
@@ -20,7 +21,7 @@ function mockFirebase(responses, firestore = {}) {
   const calls = []
   const exports = {}
   const modules = {
-    'firebase/app': {},
+    'firebase/app': { FirebaseError },
     'firebase/firestore': firestore,
     './firebase': { functions },
     'firebase/functions': {
@@ -38,6 +39,20 @@ function mockFirebase(responses, firestore = {}) {
   loadService((name) => modules[name], exports)
   return { ...exports, calls }
 }
+
+test('initial queue reports internal failures and propagates access denials', async () => {
+  const load = code => mockFirebase({
+    listBusinessApplications: new FirebaseError(code, 'internal'),
+  }).loadInitialApplications()
+  for (const code of ['functions/internal', 'functions/unavailable', 'functions/deadline-exceeded']) {
+    const result = await load(code)
+    assert.deepEqual(result.applications, [])
+    assert.ok(result.queueError.startsWith(code))
+  }
+  for (const code of ['functions/permission-denied', 'functions/unauthenticated']) {
+    await assert.rejects(load(code), { code })
+  }
+})
 
 test('lists Star and loads bank details using the exact listed reference', async () => {
   const account = { accountHolderName: 'Test holder', bankName: 'Test bank', accountNumber: '0000000000', ifsc: 'TEST0000000' }

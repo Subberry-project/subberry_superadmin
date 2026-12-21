@@ -9,14 +9,26 @@ export type LiveFeed = { records?: LiveRecord[]; error?: string }
 export const customersCollection = 'portalProfiles'
 
 export function watchRecords(path: string, constraints: QueryConstraint[] | QueryCompositeFilterConstraint, update: (feed: LiveFeed) => void) {
-  const fail = (error: unknown) => update({ error: `${path}: ${firebaseError(error)}` })
+  // Offline listeners may receive only local snapshots without a terminal error.
+  const timer = setTimeout(() => {
+    update({ error: `${path}: Still waiting for Firestore. Retrying automatically.` })
+  }, 15000)
+  const fail = (error: unknown) => {
+    clearTimeout(timer)
+    update({ error: `${path}: ${firebaseError(error)}` })
+  }
   try {
     const source = collection(db, path)
     const records = Array.isArray(constraints) ? query(source, ...constraints) : query(source, constraints)
-    return onSnapshot(records, { includeMetadataChanges: true }, (snapshot) => {
+    const stop = onSnapshot(records, { includeMetadataChanges: true }, (snapshot) => {
       if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return
+      clearTimeout(timer)
       update({ records: snapshot.docs.map((item) => ({ ...item.data(), id: item.id })) })
     }, fail)
+    return () => {
+      clearTimeout(timer)
+      stop()
+    }
   } catch (error) {
     fail(error)
     return () => {}

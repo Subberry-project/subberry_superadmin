@@ -54,3 +54,36 @@ test('messages use timestamp order even when document IDs sort differently', () 
   const reply = { id: 'a', sentAt: new Date(200) }
   assert.deepEqual([reply, original].sort(tickets.chronological), [original, reply])
 })
+
+test('status updates reject stale tickets and only write status and update time', async () => {
+  const ticket = { id: 't', recipient: 'support', openerType: 'customer', status: 'open' }
+  const writes = []
+  const service = load('supportTickets', {
+    './firebase': {},
+    './liveRecords': load('liveRecords'),
+    'firebase/firestore': {
+      doc: (_, path, id) => [path, id],
+      serverTimestamp: () => 'server time',
+      runTransaction: (_, apply) => apply({
+        get: async () => ({ data: () => ticket }),
+        update: (...args) => writes.push(args),
+      }),
+    },
+  })
+  await assert.rejects(service.changeStatus({ ...ticket, status: 'closed' }, 'resolved'), /changed/)
+  await service.changeStatus(ticket, 'resolved')
+  assert.deepEqual(writes, [[['supportTickets', 't'], { status: 'resolved', updatedAt: 'server time' }]])
+})
+
+test('customer resolution is reflected in the inbox and dashboard until reopened', () => {
+  const open = { id: 't', openerType: 'customer', status: 'open' }
+  const resolved = { ...open, resolvedAt: new Date(200) }
+  assert.equal(tickets.ticketStatus(open), 'open')
+  assert.equal(tickets.ticketStatus({ ...open, isResolved: true }), 'resolved')
+  assert.equal(tickets.ticketStatus(resolved), 'resolved')
+  assert.equal(tickets.isUnresolved(resolved), false)
+  assert.equal(tickets.ticketStatus({ ...resolved, reopenedAt: new Date(300) }), 'open')
+  assert.equal(tickets.ticketStatus({ ...resolved, reopenedAt: new Date(100) }), 'resolved')
+  assert.equal(tickets.ticketStatus({ ...resolved, status: 'closed' }), 'closed')
+  assert.equal(tickets.ticketStatus({ ...resolved, isResolved: false }), 'open')
+})
