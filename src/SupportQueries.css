@@ -1,0 +1,44 @@
+.query-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: clamp(14px, 2vw, 24px);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.query-card + .query-card { margin-top: 18px; }
+.query-card h2 { margin: 0 0 16px; font-size: 19px; }
+.query-card h3 { margin: 22px 0 0; font-size: 15px; }
+.query-card .approval-details { grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); margin-bottom: 22px; }
+.query-tools, .query-tools label, .query-back { display: flex; align-items: center; gap: 10px; }
+.query-tools { flex-wrap: wrap; }
+.query-tools label { flex: 1 1 260px; min-width: 0; padding-left: 14px; background: var(--portal-background); color: var(--muted); border-radius: 12px; }
+.query-tools input, .query-tools select {
+  font: inherit;
+  color: var(--heading);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  height: 42px;
+  padding: 0 12px;
+  max-width: 100%;
+}
+.query-tools input { flex: 1; min-width: 0; border: none; padding-left: 0; }
+.query-tools select { min-width: min(155px, 100%); }
+.query-scroll { overflow-x: auto; margin-top: 20px; }
+.query-scroll table { border-collapse: collapse; text-align: left; width: 100%; min-width: 640px; }
+.query-scroll th { color: var(--muted); font-size: 13px; padding: 13px; background: var(--portal-background); }
+.query-scroll td { padding: 18px 13px; border-bottom: 1px solid var(--border); }
+.query-scroll td:first-child { font-weight: 600; width: 22%; }
+.query-scroll td:nth-child(2) { width: 34%; }
+.query-scroll :is(td:nth-child(3), .approval-status) { white-space: nowrap; }
+.query-scroll :is(th, td):last-child { text-align: right; }
+.query-scroll tr:hover { background: var(--accent-soft); }
+.query-back, .query-card a { color: var(--heading); text-decoration: none; }
+.query-back { width: fit-content; margin-bottom: 16px; font-size: 14px; }
+.query-back:hover { text-decoration: underline; }
+.query-tools .ticket-toggle, .query-scroll .ticket-toggle { display: inline-block; margin: 0; }
+.query-card .ticket-toggle:hover:not(:disabled) { background: var(--accent-hover); }
+.query-card .ticket-thread li { padding: 14px 16px; background: var(--portal-background); border: none; border-radius: 12px; margin-top: 10px; }
+.query-card .ticket-thread small { margin-left: 6px; }

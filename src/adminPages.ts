@@ -1,6 +1,6 @@
 ﻿import {
   Activity, Building2, ClipboardCheck, CreditCard, LayoutDashboard,
-  MessageCircle, Tags, UserRound, UsersRound, WalletCards,
+  IdCard, MessageCircle, UserRound, UsersRound, WalletCards,
 } from 'lucide-react'
 
 export const pages = [
@@ -9,7 +9,7 @@ export const pages = [
   { path: '/businesses', title: 'Businesses', icon: Building2, group: 'Workspace' },
   { path: '/customers', title: 'Customers', icon: UsersRound, group: 'Workspace' },
   { path: '/membership-plans', title: 'Membership Plans', icon: WalletCards, group: 'Commerce' },
-  { path: '/loyalty-discounts', title: 'Loyalty & Discounts', icon: Tags, group: 'Commerce' },
+  { path: '/customer-memberships', title: 'Customer memberships', icon: IdCard, group: 'Commerce' },
   { path: '/transactions', title: 'Transactions', icon: CreditCard, group: 'Commerce' },
   { path: '/customer-queries', title: 'Customer Queries', icon: MessageCircle, group: 'Support' },
   { path: '/business-queries', title: 'Business Queries', icon: MessageCircle, group: 'Support' },

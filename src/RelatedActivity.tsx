@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react'
 import { where } from 'firebase/firestore'
 import { recordText, registrationDate, watchRecords } from './services/liveRecords'
 import type { LiveFeed } from './services/liveRecords'
+import { watchMemberships } from './services/customerMemberships'
 import { formatTransactionAmount, transactionAmount, transactionDate } from './services/transactions'
 
 const sources = [
   { path: 'transactions', title: 'Transactions' },
-  { path: 'subscriptions', title: 'Subscriptions' },
+  { path: 'memberships', title: 'Memberships' },
 ] as const
 
 export function RelatedActivity({ field, documentId }: { field: 'customerId' | 'businessId'; documentId: string }) {
@@ -15,8 +16,10 @@ export function RelatedActivity({ field, documentId }: { field: 'customerId' | '
   useEffect(() => {
     if (!documentId) return
     const filter = where(field, '==', documentId)
-    const subscriptions = sources.map(({ path }) => watchRecords(path, [filter], (feed) =>
-      setFeeds((current) => ({ ...current, [`${field}:${documentId}:${path}`]: feed }))))
+    const subscriptions = sources.map(({ path }) => {
+      const update = (feed: LiveFeed) => setFeeds((current) => ({ ...current, [`${field}:${documentId}:${path}`]: feed }))
+      return path === 'memberships' ? watchMemberships(update, [filter]) : watchRecords(path, [filter], update)
+    })
     return () => subscriptions.forEach((unsubscribe) => unsubscribe())
   }, [field, documentId])
 
@@ -39,7 +42,7 @@ export function RelatedActivity({ field, documentId }: { field: 'customerId' | '
                   const status = recordText(row, 'paymentStatus', 'status')
                   const date = dateFor(row)
                   const amount = path === 'transactions' ? formatTransactionAmount(transactionAmount(row), row.currency) : ''
-                  return <li key={row.id}>
+                  return <li key={JSON.stringify([row.membershipSource, row.id])}>
                     <strong>{label}</strong>
                     {date && <span>{date.toLocaleString()}</span>}
                     {status && <span>{status}</span>}

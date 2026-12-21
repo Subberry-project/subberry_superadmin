@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 import { ArrowLeft, ChevronRight, Search } from 'lucide-react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { BusinessRecordDetails, BusinessRecordLogo } from './BusinessApprovals'
-import { businessReviewStatus, isReviewedBusiness, watchBusinessRecord, watchReviewedBusinesses } from './services/businessApplications'
+import { businessReviewStatus, isRemovedBusiness, isReviewedBusiness, watchBusinessRecord, watchReviewedBusinesses } from './services/businessApplications'
 import type { BusinessApplication, ReviewedBusinessRecord } from './services/businessApplications'
-import { dateOf, recordText, watchRecords } from './services/liveRecords'
+import { dateOf, recordText, registrationKey, watchRecords } from './services/liveRecords'
 import type { LiveFeed } from './services/liveRecords'
 import './Businesses.css'
 
@@ -36,17 +36,16 @@ function BusinessStatus({ business }: { business: BusinessApplication }) {
 function BusinessesDirectory() {
   const [reviewed, setReviewed] = useState<ReviewedBusinessRecord[]>()
   const [reviewedError, setReviewedError] = useState('')
-  const [statusFeed, setStatusFeed] = useState<LiveFeed>()
+  const [feed, setFeed] = useState<LiveFeed>()
   const [params, setParams] = useSearchParams()
   const requestedStatus = params.get('status')
   const status = requestedStatus === 'approved' || requestedStatus === 'rejected' || requestedStatus === 'inactive' ? requestedStatus : ''
-  const useStatusFeed = Boolean(status)
-  useEffect(() => useStatusFeed ? watchRecords('businesses', [], setStatusFeed) :
-    watchReviewedBusinesses(setReviewed, setReviewedError), [useStatusFeed])
-
-  const error = useStatusFeed ? statusFeed?.error : reviewedError
-  const records = useStatusFeed ? statusFeed?.records
-    ?.filter((business) => (businessReviewStatus(business) ?? 'inactive') === status)
+  const filtered = Boolean(status)
+  useEffect(() => filtered ? watchRecords('businesses', [], setFeed) :
+    watchReviewedBusinesses(setReviewed, setReviewedError), [filtered])
+  const error = filtered ? feed?.error : reviewedError
+  const records = filtered ? feed?.records
+    ?.filter((business) => !isRemovedBusiness(business) && (businessReviewStatus(business) ?? 'inactive') === status)
     .map<ReviewedBusinessRecord>((business) => ({ ...business, businessId: business.id })) : reviewed
 
   const search = params.get('q') ?? ''
@@ -122,7 +121,7 @@ function BusinessesDirectory() {
           <tbody>{matches.slice(offset, offset + pageSize).map((business) => {
             const name = businessName(business)
             const registered = dateOf(business.registeredAt) ?? dateOf(business.createdAt)
-            return <tr key={business.businessId}>
+            return <tr key={JSON.stringify([business.businessId, registrationKey(business)])}>
               <td className="businesses-logo-cell"><BusinessRecordLogo business={business} name={name} /></td>
               <td><Link className="businesses-row-link" to={{
                 pathname: `/businesses/${encodeURIComponent(business.businessId)}`,
@@ -155,14 +154,17 @@ function BusinessDetailsPage({ businessId }: { businessId: string }) {
 
   useEffect(() => {
     if (businessId.includes('/')) return
-    return watchBusinessRecord(businessId, (data) => {
-      setBusiness({ ...data, businessId })
+    return watchBusinessRecord(businessId, (current) => {
+      setBusiness({ ...current, businessId })
       setError('')
-    }, setError)
+    }, (message) => {
+      setBusiness(undefined)
+      setError(message)
+    })
   }, [businessId])
 
   const status = params.get('status')
-  const available = business && (isReviewedBusiness(business) ||
+  const available = business && !isRemovedBusiness(business) && (isReviewedBusiness(business) ||
     ((status === 'approved' || status === 'inactive') && (businessReviewStatus(business) ?? 'inactive') === status))
   const name = available ? businessName(business) : 'Business details'
 
@@ -178,7 +180,7 @@ function BusinessDetailsPage({ businessId }: { businessId: string }) {
     {businessId.includes('/') ? <p>Business not found.</p>
       : error ? <p role="alert">Could not load this business. {error}</p>
         : !business ? <p role="status">Loading business details…</p>
-          : available ? <BusinessRecordDetails application={business} />
+          : available ? <BusinessRecordDetails key={registrationKey(business)} application={business} />
             : <p>This business is no longer available in this view.</p>}
   </section>
 }

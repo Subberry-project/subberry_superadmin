@@ -1,13 +1,21 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, ChevronRight, Search } from 'lucide-react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { ArrowLeft, CalendarDays, ChevronRight, Search } from 'lucide-react'
+import { Link, useMatch, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { BusinessPaymentsHeader, MonthlySummary } from './PaymentReports'
+import { businessPeriod } from './services/paymentReports'
 import { watchCustomerProfile } from './services/customerProfiles'
+import { watchBusinessRecord } from './services/businessApplications'
+import { paidAmount, refundedAmount } from './services/customerActivity'
 import { dateOf, recordText, watchRecords } from './services/liveRecords'
 import type { LiveFeed, LiveRecord } from './services/liveRecords'
-import { amountInRupees, formatTransactionAmount, transactionAmount, transactionDate, transactionDetailsLocation, transactionPaymentStatus, transactionText } from './services/transactions'
+import {
+  amountInRupees, formatTransactionAmount, inPaymentRange, matchesTab, paymentDate, paymentFilters, paymentGroup,
+  transactionCategory, transactionFields, transactionPaymentStatus, transactionTabs, transactionText,
+} from './services/transactions'
 import './Businesses.css'
 import './Transactions.css'
 
+const dash = '\u2014'
 const pageSize = 25
 const dateFormat = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' })
 const timeFormat = new Intl.DateTimeFormat('en-IN', { timeStyle: 'short', timeZone: 'Asia/Kolkata' })
@@ -28,18 +36,41 @@ function transactionReference(record: LiveRecord) {
   return recordText(record, 'transactionId', 'receiptId', 'receiptNumber') || record.id
 }
 
-function transactionFields(record: LiveRecord): LiveRecord {
-  const { details } = record
-  return details && typeof details === 'object' && !Array.isArray(details) ? { ...details, ...record } : record
-}
-
 function customerName(record: LiveRecord) {
   return transactionText(record, 'customerName', 'customerDisplayName', 'displayName')
+}
+
+function displayStatus(record: LiveRecord) {
+  const status = transactionPaymentStatus(record)
+  const overall = recordText(record, 'status')
+  if (paymentGroup(overall) === 'Refunded') return overall
+  if (paymentGroup(status) === 'Refunded') return status
+  const refund = refundedAmount(record)
+  if (refund && refund > 0) return refund < (paidAmount(record) ?? 0) ? 'Partially refunded' : 'Refunded'
+  return status
+}
+
+function paymentDetails(record: LiveRecord) {
+  const date = paymentDate(record)
+  return [
+    transactionReference(record), date ? dateTimeFormat.format(date) : '',
+    customerName(record) || recordText(record, 'customerId'),
+    transactionCategory(record) || statusLabel(recordText(record, 'transactionType', 'type', 'source')),
+    formatTransactionAmount(paidAmount(record), record.currency) || '', statusLabel(displayStatus(record)),
+  ]
+}
+
+function discount(record: LiveRecord) {
+  const amount = amountInRupees(record, ['discountPaise', 'discountAmountPaise'], ['discountAmountInr', 'discountInr'])
+  const rate = recordText(record, 'discountPercent', 'discountPercentage')
+  return formatTransactionAmount(amount, record.currency) || (rate && rate + '%')
 }
 
 function watchTransactionHistory(update: (feed: LiveFeed) => void) {
   const customerNames = new Map<string, string>()
   const customerWatches = new Map<string, () => void>()
+  const businesses = new Map<string, string>()
+  const businessWatches = new Map<string, () => void>()
   let feed: LiveFeed
 
   function publish() {
@@ -47,13 +78,34 @@ function watchTransactionHistory(update: (feed: LiveFeed) => void) {
       ...feed,
       records: feed.records?.map((record) => {
         const name = customerNames.get(transactionText(record, 'customerId'))
-        return name && !customerName(record) ? { ...record, customerName: name } : record
+        const businessName = recordText(record, 'businessName') || businesses.get(record.businessId)
+        return { ...record, customerName: customerName(record) || name, businessName }
       }),
     })
   }
 
   const stopTransactions = watchRecords('transactions', [], (next) => {
-    feed = next
+    feed = { ...next, records: next.records?.map(transactionFields) }
+    const missingBusinesses = new Set((feed.records ?? []).flatMap((record) => {
+      const id = recordText(record, 'businessId')
+      return id && !id.includes('/') && !recordText(record, 'businessName') ? [id] : []
+    }))
+    for (const [id, unsubscribe] of businessWatches) {
+      if (missingBusinesses.has(id)) continue
+      unsubscribe()
+      businessWatches.delete(id)
+      businesses.delete(id)
+    }
+    for (const id of missingBusinesses) {
+      if (businessWatches.has(id)) continue
+      businessWatches.set(id, watchBusinessRecord(id, (business) => {
+        businesses.set(id, recordText(business, 'businessName', 'name'))
+        publish()
+      }, () => {
+        businesses.delete(id)
+        publish()
+      }))
+    }
     const missingIds = new Set((feed.records ?? []).flatMap((record) => {
       const id = transactionText(record, 'customerId')
       return id && !id.includes('/') && !customerName(record) ? [id] : []
@@ -78,14 +130,14 @@ function watchTransactionHistory(update: (feed: LiveFeed) => void) {
 
   return () => {
     stopTransactions()
+    for (const unsubscribe of businessWatches.values()) unsubscribe()
     for (const unsubscribe of customerWatches.values()) unsubscribe()
   }
 }
 
 function PaymentStatus({ status }: { status: string }) {
   if (!status) return null
-  const failed = /^(?:payment[ _-]+)?(?:failed|rejected|declined)$/i.test(status)
-  return <span className={`approval-status ${failed ? 'business-status-rejected' : 'transaction-status'}`}>
+  return <span className="approval-status transaction-status" data-status={paymentGroup(status)}>
     {statusLabel(status)}
   </span>
 }
@@ -113,15 +165,15 @@ function DetailsSection({ title, fields }: { title: string; fields: TransactionF
 
 function TransactionDetails({ record }: { record: LiveRecord }) {
   const reference = transactionReference(record)
-  const status = transactionPaymentStatus(record)
+  const status = displayStatus(record)
   const transactionStatus = recordText(record, 'status')
-  const date = transactionDate(record)
+  const date = paymentDate(record)
   const customer = customerName(record)
   const business = recordText(record, 'businessName')
   const customerId = transactionText(record, 'customerId')
   const businessId = recordText(record, 'businessId')
   const currency = recordText(record, 'currency')
-  const finalAmount = formatTransactionAmount(transactionAmount(record), currency)
+  const finalAmount = formatTransactionAmount(paidAmount(record), currency)
   const summaryFields: TransactionField[] = [
     ['Customer name', customer],
     ['Business name', business],
@@ -183,7 +235,7 @@ function TransactionDetails({ record }: { record: LiveRecord }) {
         ]} />
         <DetailsSection title="Amounts" fields={[
           ['Bill amount', money(['billAmountPaise', 'originalAmountPaise'], ['billAmountInr', 'originalAmountInr'])],
-          ['Discount', money(['discountPaise', 'discountAmountPaise'], ['discountAmountInr'])],
+          ['Discount', discount(record)],
           ['Tax', money(['taxPaise', 'taxAmountPaise'], ['taxInr', 'taxAmountInr'])],
           ['Qualifying spend', money(['qualifyingSpendPaise'], ['qualifyingSpendInr'])],
           ['Refunded amount', money(['refundedAmountPaise', 'refundAmountPaise'], ['refundedAmountInr', 'refundAmountInr'])],
@@ -200,6 +252,7 @@ function TransactionDetails({ record }: { record: LiveRecord }) {
         <DetailsSection title="References" fields={[
           ['Transaction ID', reference],
           ['Receipt', receipt !== reference ? receipt : undefined],
+          ['Membership ID', recordText(record, 'membershipId')],
           ['Payment ID', recordText(record, 'razorpayPaymentId', 'gatewayPaymentId', 'paymentId')],
           ['Order ID', recordText(record, 'razorpayOrderId', 'gatewayOrderId', 'orderId')],
           ['QR code ID', recordText(record, 'razorpayQrCodeId')],
@@ -244,89 +297,170 @@ function TransactionDetails({ record }: { record: LiveRecord }) {
 
 export function Transactions() {
   const [feed, setFeed] = useState<LiveFeed>()
-  const [search, setSearch] = useState('')
   const [visibleCount, setVisibleCount] = useState(pageSize)
-  const { transactionId: pathId } = useParams()
-  const [params] = useSearchParams()
+  const { transactionId: pathId, businessId } = useParams()
+  const monthly = useMatch('/transactions/monthly-summary')
+  const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const transactionId = params.get('transactionId') || pathId
+  const tab = transactionTabs.find((item) => item === params.get('tab')) ?? transactionTabs[0]
+  const search = params.get('q') ?? ''
+  const { from, to } = businessId ? businessPeriod(params) : { from: params.get('from') ?? '', to: params.get('to') ?? '' }
+  const status = paymentFilters.find((item) => item === params.get('status')) ?? ''
   useEffect(() => watchTransactionHistory(setFeed), [])
 
+  function applyRange(start: string, end: string) {
+    const next = new URLSearchParams(params)
+    next.set('period', start && end ? 'Custom Date Range' : 'All Time')
+    if (start && end) {
+      next.set('from', start)
+      next.set('to', end)
+    } else {
+      next.delete('from')
+      next.delete('to')
+    }
+    setParams(next, { replace: true })
+    setVisibleCount(pageSize)
+  }
+
+  function change(key: string, value: string) {
+    const next = new URLSearchParams(params)
+    if (value) next.set(key, value)
+    else next.delete(key)
+    setParams(next, { replace: true })
+    setVisibleCount(pageSize)
+  }
+
+  if (monthly) return <MonthlySummary feed={feed} details={paymentDetails} />
   if (transactionId) {
     const record = feed?.records?.find((item) => item.id === transactionId)
+    const back = new URLSearchParams(params)
+    back.delete('transactionId')
+    const returnBusiness = back.get('returnBusiness')
+    back.delete('returnBusiness')
     return <section className="admin-section business-section transaction-detail-page">
-      <Link to="/transactions" className="businesses-back-link"><ArrowLeft size={16} aria-hidden="true" /> Back to transactions</Link>
-      {record ? <TransactionDetails record={transactionFields(record)} /> : <div className="business-detail-header">
+      <Link to={{ pathname: returnBusiness ? '/transactions/business/' + encodeURIComponent(returnBusiness) : '/transactions', search: back.toString() }}
+        className="businesses-back-link"><ArrowLeft size={16} aria-hidden="true" /> Back to {returnBusiness ? 'business payments' : 'transactions'}</Link>
+      {record ? <TransactionDetails record={record} /> : <div className="business-detail-header">
         <div>
           <h1>Transaction details</h1>
           {feed?.error ? <p role="alert">Could not load this transaction. {feed.error}</p>
-            : !feed ? <p role="status">Loading transaction details…</p> : <p>Transaction not found.</p>}
+            : !feed ? <p role="status">Loading transaction details...</p> : <p>Transaction not found.</p>}
         </div>
       </div>}
     </section>
   }
 
   const term = search.trim().toLowerCase()
-  const matching = (feed?.records ?? []).map(transactionFields).filter((record) => !term || [
-    record.id, recordText(record, 'transactionId'), recordText(record, 'receiptId', 'receiptNumber'),
-    customerName(record), transactionText(record, 'customerId'),
-    recordText(record, 'businessName'), recordText(record, 'businessId'),
-    recordText(record, 'razorpayPaymentId', 'gatewayPaymentId', 'paymentId'),
-    recordText(record, 'razorpayOrderId', 'gatewayOrderId', 'orderId'),
-  ].some((value) => value.toLowerCase().includes(term))).sort((a, b) =>
-    (transactionDate(b)?.getTime() ?? -Infinity) - (transactionDate(a)?.getTime() ?? -Infinity) || a.id.localeCompare(b.id))
+  const invalidRange = from && to && from > to
+  const rows = businessId ? feed?.records?.filter((row) => recordText(row, 'businessId') === businessId) ?? [] : feed?.records ?? []
+  const filtered = rows.filter((record) => {
+    if (status && paymentGroup(displayStatus(record)) !== status) return false
+    if (!inPaymentRange(paymentDate(record), from, to)) return false
+    return !term || [record.id, customerName(record), ...[
+      'transactionId', 'receiptId', 'receiptNumber', 'customerId', 'businessName', 'businessId',
+      'razorpayPaymentId', 'gatewayPaymentId', 'paymentId', 'razorpayOrderId', 'gatewayOrderId',
+      'orderId', 'membershipId', 'subscriptionId', 'razorpaySubscriptionId', 'planName',
+    ].map((key) => recordText(record, key))].some((value) => value.toLowerCase().includes(term))
+  })
+  const matching = filtered.filter((record) => matchesTab(record, tab)).sort((a, b) =>
+    (paymentDate(b)?.getTime() ?? -Infinity) - (paymentDate(a)?.getTime() ?? -Infinity) || a.id.localeCompare(b.id))
+  const showDiscount = !businessId && (tab === 'Pay Bills' || matching.some(discount))
+  function location(id: string) {
+    const next = new URLSearchParams(params)
+    next.set('transactionId', id)
+    if (businessId) next.set('returnBusiness', businessId)
+    return { pathname: '/transactions', search: next.toString() }
+  }
 
-  return <section className="admin-section business-section businesses-directory">
-    <h1>Transactions</h1>
-    <div className="businesses-controls">
-      <label className="businesses-search">
-        <span>Find a transaction</span>
+  return <section className="admin-section business-section businesses-directory transaction-directory">
+    {businessId ? feed?.records && <BusinessPaymentsHeader id={businessId} rows={rows} onApply={applyRange}
+      exportRows={feed.error ? [] : matching} tab={tab} details={paymentDetails} /> :
+      <div className="tx-heading">
+        <h1>Transactions</h1>
+        <Link className="tx-summary-button" to="/transactions/monthly-summary"><CalendarDays size={17} aria-hidden="true" />Monthly Summary</Link>
+      </div>}
+    <div className="transaction-tabs" role="tablist" aria-label="Transaction type">
+      {transactionTabs.map((item, index) => <button key={item} type="button" role="tab"
+        id={'tx-tab-' + index} aria-selected={tab === item} aria-controls="tx-panel" tabIndex={tab === item ? 0 : -1}
+        onClick={() => change('tab', item)} onKeyDown={(event) => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+          event.preventDefault()
+          const count = transactionTabs.length
+          const target = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1
+            : (index + (event.key === 'ArrowRight' ? 1 : -1) + count) % count
+          change('tab', transactionTabs[target])
+          event.currentTarget.parentElement?.querySelectorAll('button')[target].focus()
+        }}>{item}</button>)}
+    </div>
+    {!businessId && <div className="businesses-controls">
+      <label className="businesses-search">Search
         <span className="businesses-search-input"><Search size={16} aria-hidden="true" />
-          <input type="search" value={search} placeholder="Transaction ID, customer, or business"
-            onChange={(event) => { setSearch(event.target.value); setVisibleCount(pageSize) }} />
+          <input type="search" value={search} placeholder="Customer, business or payment ID"
+            onChange={(event) => change('q', event.target.value)} />
         </span>
       </label>
+      <label>From<input type="date" value={from} max={to || undefined} onChange={(event) => change('from', event.target.value)} /></label>
+      <label>To<input type="date" value={to} min={from || undefined} onChange={(event) => change('to', event.target.value)} /></label>
+      <label>Payment status<select value={status} onChange={(event) => change('status', event.target.value)}>
+        <option value="">All Statuses</option>
+        {paymentFilters.map((item) => <option key={item}>{item}</option>)}
+      </select></label>
+      {(search || from || to || status) && <button type="button" className="tx-clear" onClick={() => {
+        setParams({ tab }, { replace: true })
+        setVisibleCount(pageSize)
+      }}>Clear filters</button>}
+    </div>}
+    <div id="tx-panel" role="tabpanel" aria-labelledby={'tx-tab-' + transactionTabs.indexOf(tab)}>
+      {feed?.error ? <p role="alert">Could not load transaction history. {feed.error}</p>
+        : !feed ? <p role="status">Loading transaction history...</p>
+          : invalidRange ? <p role="alert">Choose an end date on or after the start date.</p>
+            : !matching.length ? <p className="tx-empty" role="status">{term || from || to || status
+              ? 'No transactions match these filters.' : 'No transactions recorded for ' + tab + '.'}</p>
+              : <>
+                <div className="businesses-table-wrap">
+                  <table className="businesses-table transactions-table" aria-label={tab + ' transactions'}>
+                    <thead><tr>
+                      <th scope="col">Transaction ID</th>
+                      {businessId && <th scope="col">Date</th>}
+                      <th scope="col">Customer Name</th><th scope="col">{businessId ? 'Payment Type' : 'Business'}</th>
+                      <th scope="col" className="transaction-table-amount">Amount</th>
+                      {showDiscount && <th scope="col" className="transaction-table-amount">Discount</th>}
+                      {!businessId && <th scope="col">Payment date</th>}<th scope="col">Status</th>
+                      <th scope="col" aria-label="Open transaction details" />
+                    </tr></thead>
+                    <tbody>{matching.slice(0, visibleCount).map((record) => {
+                      const reference = transactionReference(record)
+                      const date = paymentDate(record)
+                      const dateCell = <td>{date ? <time className="transaction-table-date" dateTime={date.toISOString()}>
+                        {dateFormat.format(date)}<span>{timeFormat.format(date)}</span>
+                      </time> : dash}</td>
+                      const state = displayStatus(record)
+                      const details = location(record.id)
+                      return <tr key={record.id} onClick={(event) => {
+                        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+                        void navigate(details)
+                      }}>
+                        <td><Link className="transaction-table-reference" title={reference} to={details}>{reference}</Link></td>
+                        {businessId && dateCell}
+                        <td>{customerName(record) || recordText(record, 'customerId') || dash}</td>
+                        <td>{businessId ? transactionCategory(record) || statusLabel(recordText(record, 'transactionType', 'type', 'source')) || dash
+                          : recordText(record, 'businessName', 'businessId') || dash}</td>
+                        <td className="transaction-table-amount">{formatTransactionAmount(paidAmount(record), record.currency) || dash}</td>
+                        {showDiscount && <td className="transaction-table-amount">{discount(record) || dash}</td>}
+                        {!businessId && dateCell}
+                        <td>{state ? <PaymentStatus status={state} /> : dash}</td>
+                        <td className="businesses-chevron"><ChevronRight size={17} aria-hidden="true" /></td>
+                      </tr>
+                    })}</tbody>
+                  </table>
+                </div>
+                <div className="businesses-pagination">
+                  <span role="status">Showing {Math.min(visibleCount, matching.length)} of {matching.length} transactions</span>
+                  {matching.length > visibleCount && <button type="button" className="approval-cancel"
+                    onClick={() => setVisibleCount((count) => count + pageSize)}>Show more transactions</button>}
+                </div>
+              </>}
     </div>
-    {feed?.error ? <p role="alert">Could not load transaction history. {feed.error}</p>
-      : !feed ? <p role="status">Loading transaction history…</p>
-        : matching.length === 0 ? <p>{feed.records?.length ? 'No transactions match your search.' : 'No transactions recorded.'}</p>
-          : <>
-            <div className="businesses-table-wrap">
-              <table className="businesses-table transactions-table" aria-label="Transaction history">
-                <thead><tr>
-                  <th scope="col">Transaction</th><th scope="col">Date</th><th scope="col">Customer</th>
-                  <th scope="col">Business</th><th scope="col" className="transaction-table-amount">Amount</th>
-                  <th scope="col">Payment status</th><th scope="col" aria-label="Open transaction details" />
-                </tr></thead>
-                <tbody>{matching.slice(0, visibleCount).map((record) => {
-                  const reference = transactionReference(record)
-                  const date = transactionDate(record)
-                  const status = transactionPaymentStatus(record)
-                  const details = transactionDetailsLocation(record.id)
-                  return <tr key={record.id} onClick={(event) => {
-                    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-                    void navigate(details)
-                  }}>
-                    <td><Link className="transaction-table-reference" title={reference} to={details}>
-                      {reference}
-                    </Link></td>
-                    <td>{date ? <time className="transaction-table-date" dateTime={date.toISOString()}>
-                      {dateFormat.format(date)}<span>{timeFormat.format(date)}</span>
-                    </time> : '—'}</td>
-                    <td>{customerName(record) || '—'}</td>
-                    <td>{recordText(record, 'businessName') || '—'}</td>
-                    <td className="transaction-table-amount">{formatTransactionAmount(transactionAmount(record), record.currency) || '—'}</td>
-                    <td>{status ? <PaymentStatus status={status} /> : '—'}</td>
-                    <td className="businesses-chevron"><ChevronRight size={17} aria-hidden="true" /></td>
-                  </tr>
-                })}</tbody>
-              </table>
-            </div>
-            <div className="businesses-pagination">
-              <span role="status">Showing {Math.min(visibleCount, matching.length)} of {matching.length} transactions</span>
-              {matching.length > visibleCount && <button type="button" className="approval-cancel"
-                onClick={() => setVisibleCount((count) => count + pageSize)}>Show more transactions</button>}
-            </div>
-          </>}
   </section>
 }

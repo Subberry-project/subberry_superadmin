@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck } from 'lucide-react'
 import { FirebaseError } from 'firebase/app'
 import './App.css'
+import { BrandMark } from './BrandMark'
 import { browserLocalPersistence, browserSessionPersistence, sendPasswordResetEmail, setPersistence, signInWithEmailAndPassword } from 'firebase/auth'
 import { auth } from './services/firebase'
 import { firebaseError } from './services/businessApplications'
@@ -15,10 +16,6 @@ function rememberedEmail() {
   } catch {
     return ''
   }
-}
-
-function BrandMark() {
-  return <span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>
 }
 
 function App({ accessError }: { accessError: string }) {
@@ -98,7 +95,7 @@ function App({ accessError }: { accessError: string }) {
   return (
     <main className="login-layout">
       <aside className="brand-panel" aria-label="About Subberry Super Admin">
-        <div className="wordmark"><BrandMark /><span>subberry<span className="wordmark-dot">.</span></span></div>
+        <div className="wordmark"><BrandMark size={46} /><span>subberry<span className="wordmark-dot">.</span></span></div>
         <div className="brand-content">
           <h2>Super Admin</h2>
           <p className="brand-description">Manage businesses, customers, memberships and platform operations from one central workspace.</p>

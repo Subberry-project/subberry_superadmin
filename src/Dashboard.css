@@ -185,7 +185,7 @@
 .dashboard-filter { border-color: var(--border); border-radius: 999px; }
 .dashboard-metrics, .dashboard-panel { border-color: var(--border); border-radius: 20px; }
 .dashboard-kpis { gap: 16px; border: 0; background: transparent; }
-.dashboard-kpis .dashboard-metric { border: 1px solid var(--border); border-radius: 20px; min-height: 118px; }
+.dashboard-kpis .dashboard-metric { border: 1px solid var(--border); border-radius: 20px; min-height: 118px; background: var(--surface); }
 .dashboard-kpis .dashboard-metric:first-child {
   background: linear-gradient(135deg, var(--accent-soft), var(--surface) 90%);
   border-color: var(--accent-border);
@@ -203,15 +203,11 @@
 }
 .dashboard-metric-link:hover .dashboard-metric-chevron { color: var(--heading); }
 .dashboard-panel .dashboard-heading-link:hover { text-decoration: underline; }
-.dashboard-pending-list { list-style: none; padding: 0; margin: 12px 0 0; }
-.dashboard-pending-list li { border-bottom: 1px solid var(--border); }
-.dashboard-pending-list a {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 10px 0; overflow-wrap: anywhere; text-decoration: none;
-}
-.dashboard-pending-list li:last-child { border-bottom: 0; }
-.dashboard-pending-list a:hover > span:first-child { text-decoration: underline; }
-.dashboard-pending-pill { padding: 3px 8px; border-radius: 999px; background: #fff4df; color: #895900; }
+.trending-scroll { max-height: 265px; font-variant-numeric: tabular-nums; }
+.trending-scroll th { position: sticky; top: 0; background: var(--surface); }
+.trending-scroll td:first-child { color: var(--muted); }
+.trending-scroll td:nth-child(2) { overflow-wrap: anywhere; min-width: 100px; }
+.trending-scroll td:last-child { font-weight: 600; }
 .dashboard-table-wrap { overflow-x: auto; margin-top: 12px; }
 .dashboard-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
 .dashboard-table th, .dashboard-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { KeyRound, Pencil, UserRound } from 'lucide-react'
 import { FirebaseError } from 'firebase/app'
 import { EmailAuthProvider, reauthenticateWithCredential, reload, sendPasswordResetEmail, updateProfile, verifyBeforeUpdateEmail } from 'firebase/auth'
 import { auth } from './services/firebase'
@@ -118,10 +119,15 @@ export function AdminProfile({ fullName, email, onProfileUpdated }: {
     }
   }
 
-  return <section className="admin-section admin-profile" aria-labelledby="admin-profile-heading">
+  return <section className="admin-profile" aria-labelledby="admin-profile-heading">
     <div className="admin-profile-heading">
-      <h1 id="admin-profile-heading">Admin profile</h1>
-      {!editing && <button type="button" onClick={startEditing}>Edit Profile</button>}
+      <h1 id="admin-profile-heading">
+        <UserRound size={27} strokeWidth={1.7} aria-hidden="true" />
+        Personal details
+      </h1>
+      {!editing && <button type="button" onClick={startEditing}>
+        <Pencil size={15} aria-hidden="true" /> Edit Profile
+      </button>}
     </div>
     <form onSubmit={saveProfile}>
       <dl className="admin-profile-fields">
@@ -149,9 +155,16 @@ export function AdminProfile({ fullName, email, onProfileUpdated }: {
       {profileNotice && <div className="admin-profile-notice" role={profileNotice.error ? 'alert' : 'status'}>{profileNotice.text}</div>}
     </form>
     <div className="admin-profile-password">
-      <button type="button" onClick={() => void changePassword()} disabled={!email || sending}>
-        {sending ? 'Sending reset link…' : 'Change Password'}
-      </button>
+      <div className="admin-profile-heading">
+        <div>
+          <h2>Password</h2>
+          <p>We’ll send a reset link to your current email address.</p>
+        </div>
+        <button type="button" onClick={() => void changePassword()} disabled={!email || sending}>
+          <KeyRound size={16} aria-hidden="true" />
+          {sending ? 'Sending reset link…' : 'Change Password'}
+        </button>
+      </div>
       {notice && <div className="admin-profile-notice" role={notice.error ? 'alert' : 'status'}>{notice.text}</div>}
     </div>
   </section>

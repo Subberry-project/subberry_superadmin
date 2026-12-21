@@ -1,212 +1,187 @@
-import { doc, getDoc, limit, orderBy } from 'firebase/firestore'
-import { db } from './firebase'
-import { customersCollection, dateOf, recordText, registrationDate, supportCollections, watchCustomers, watchRecords } from './liveRecords'
+import { where } from 'firebase/firestore'
+import {
+  businessReviewStatus, firebaseError, isRemovedBusiness, loadApprovedBankSummary, watchBusinessPaymentVerification,
+} from './businessApplications'
+import { dateOf, matchesRegistration, recordText, registrationDate, registrationKey, watchRecords } from './liveRecords'
 import type { LiveFeed, LiveRecord } from './liveRecords'
-import { formatTransactionAmount, transactionAmount, transactionDate, transactionPaymentStatus } from './transactions'
 
-type ActivityKind = 'business' | 'customer' | 'plan' | 'support' | 'admin'
-type ActivitySection = 'business' | 'customer'
-type ActivitySource = 'audit' | 'transaction' | 'registration'
-type ActivityField = { label: string; value: string }
-
+type Fields = Record<string, unknown>
 export type ActivityEntry = {
   id: string
-  kind: ActivityKind
-  section?: ActivitySection
-  action: string
-  fields: ActivityField[]
+  section: 'business' | 'bank'
+  businessName: string
+  bankName: string
+  added?: boolean
+  status?: 'Approved' | 'Verified'
   date?: Date
 }
 
 export type ActivityFeed = { entries: ActivityEntry[]; loading: boolean; errors: string[] }
 
-const recentLimit = 50
-const actionLabels = new Map([
-  ['business_registration_approved', 'Business approved and published'],
-  ['business_registration_rejected', 'Business registration rejected'],
-  ['business_registration_suspended', 'Business suspended'],
-  ['business_verification_updated', 'Business verification updated'],
-  ['customer_registered', 'Customer registered'],
-])
-const customerRegistrationActions = new Set(['customer_registered', 'customer_registration_completed', 'customer_created'])
-
-function labelFor(value: string) {
-  const label = value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ')
-  return label.charAt(0).toUpperCase() + label.slice(1)
+function nested(data: Fields, ...keys: string[]): Fields[] {
+  return keys.flatMap((key) => {
+    const value = data[key]
+    return value && typeof value === 'object' && !Array.isArray(value) ? [value as Fields] : []
+  })
 }
 
-function hasPlanActivity(field: (...keys: string[]) => string, context: string) {
-  return /membership|subscription|\bplans?\b/.test(context.replaceAll('_', ' ')) ||
-    Boolean(field('planId', 'planName', 'subscriptionId', 'razorpayPlanId', 'razorpaySubscriptionId'))
+function readFields(sources: Fields[]) {
+  return (...keys: string[]) => sources.map((data) => recordText(data, ...keys)).find(Boolean) || ''
 }
 
-function activitySource(record: LiveRecord, source: ActivitySource) {
-  const details = record.details && typeof record.details === 'object' ? record.details : {}
-  const field = (...keys: string[]) => recordText(record, ...keys) || recordText(details, ...keys)
-  const rawAction = field('action', 'eventType', 'event')
-  const actionKey = rawAction.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[\s-]+/g, '_').toLowerCase()
-  const category = field('category', 'entityType', 'targetType', 'transactionType', 'type').toLowerCase()
-  const context = `${actionKey} ${category}`
-  const businessId = field('businessId')
-  const customerId = field('customerId')
-  const businessContext = /business|bank/.test(context)
-  const customerContext = /customer/.test(context)
-  const support = source === 'audit' && /support|ticket|query/.test(context)
-  const kind: ActivityKind = support ? 'support'
-    : hasPlanActivity(field, context) ? 'plan'
-      : source === 'transaction' || source === 'registration' ? 'customer'
-        : businessContext ? 'business'
-          : customerContext || customerId ? 'customer'
-            : businessId ? 'business' : 'admin'
-  let section: ActivitySection | undefined
-  if (kind === 'business' || ((kind === 'plan' || support) && source === 'audit' &&
-      !customerContext && !customerId && (businessContext || (support && businessId)))) {
-    section = 'business'
-  } else if (kind === 'customer' || kind === 'plan' || (support && (customerContext || customerId))) {
-    section = 'customer'
-  }
-  const target = field('targetId', 'targetUid', 'entityId')
-  const date = source === 'transaction'
-    ? dateOf(record.paidAt) ?? dateOf(record.capturedAt) ?? transactionDate(record)
-    : dateOf(record.createdAt ?? details.createdAt) ?? dateOf(record.timestamp ?? details.timestamp)
-  const status = field('status', 'decision', 'verificationStatus', 'subscriptionStatus')
-  const paymentStatus = source === 'transaction' ? transactionPaymentStatus(record) : field('paymentStatus')
-  const published = record.published ?? details.published
-  const reviewedDocuments = record.reviewedDocuments ?? details.reviewedDocuments
-  const fields = [
-    { label: 'Status', value: status !== paymentStatus ? labelFor(status) : '' },
-    { label: 'Payment status', value: labelFor(paymentStatus) },
-    { label: 'Verification status', value: labelFor(field('paymentVerificationStatus')) },
-    { label: 'Published', value: typeof published === 'boolean' ? (published ? 'Yes' : 'No') : '' },
-    { label: 'Reviewed documents', value: Array.isArray(reviewedDocuments)
-      ? reviewedDocuments.filter((document): document is string => typeof document === 'string').map(labelFor).filter(Boolean).join(', ') : '' },
-    { label: 'Amount', value: formatTransactionAmount(transactionAmount({ ...details, ...record }), field('currency')) },
-    { label: 'Payment method', value: labelFor(field('paymentMethod')) },
-    { label: 'Billing period', value: labelFor(field('billingPeriod')) },
-    { label: 'Performed by', value: field('actorName', 'reviewedByName', 'adminName') },
-    { label: 'Reason', value: field('reason', 'remarks', 'paymentFailureReason', 'failureReason') },
-  ].filter(({ value }) => value)
-  const entry: Omit<ActivityEntry, 'fields'> = {
-    id: `${source}:${record.id}`,
-    kind,
-    section,
-    action: source === 'transaction' ? (kind === 'plan' ? 'Membership plan payment' : 'Customer transaction')
-      : actionLabels.get(actionKey) ?? (labelFor(actionKey) || 'Admin activity'),
-    date,
-  }
+function approvalStatus(value: string) {
+  if (/^verified$/i.test(value)) return 'Verified'
+  if (/^approved$/i.test(value)) return 'Approved'
+}
+
+function bankDetails(data: Fields) {
+  const sources = [...nested(data, 'bankVerification', 'bankReview', 'bankAccountVerification', 'bankAccountReview', 'bank'), data]
+  const field = readFields(sources)
+  const value = (...keys: string[]) => sources.flatMap((source) => keys.map((key) => source[key])).find((item) => item != null)
+  const raw = field('bankReviewStatus', 'bankVerificationStatus', 'bankAccountStatus', 'reviewStatus', 'verificationStatus', 'status', 'decision')
+  const verified = value('bankVerified', 'isBankVerified', 'bankAccountVerified', 'verified')
+  const verifiedAt = dateOf(value('bankVerifiedAt', 'verifiedAt'))
+  const approvedAt = dateOf(value('approvedAt'))
+  const status: ActivityEntry['status'] | undefined = raw ? approvalStatus(raw) : verified === false ? undefined
+    : verified === true || verifiedAt ? 'Verified' : approvedAt ? 'Approved' : undefined
   return {
-    entry,
-    fields,
-    businessId: businessId || (kind === 'business' ? target : ''),
-    customerId: customerId || (source === 'audit' && (kind === 'customer' || customerContext) ? target : ''),
-    isCustomerRegistration: customerRegistrationActions.has(actionKey),
-    planId: field('planId'),
-    ticketId: field('ticketId', 'queryId') || (kind === 'support' ? target : ''),
-    businessName: field('businessName'),
-    customerName: field('customerName', 'customerDisplayName'),
-    planName: field('planName'),
-    ticketTitle: field('ticketTitle', 'subject', 'queryTitle'),
-    relatedName: field('relatedName', 'targetName'),
-    supportCollection: section === 'business' ? supportCollections.business : supportCollections.customer,
+    status,
+    revision: field('registrationRevision'),
+    date: dateOf(value('bankReviewedAt', 'reviewedAt', 'decidedAt')) ?? verifiedAt ?? approvedAt,
   }
 }
 
-type ActivityRow = ReturnType<typeof activitySource>
-
-function activityEntry(row: ActivityRow, names = row): ActivityEntry {
-  const fields = [
-    { label: 'Business', value: names.businessName },
-    { label: 'Customer', value: names.customerName },
-    { label: 'Plan', value: names.planName },
-    { label: 'Query', value: names.ticketTitle },
-  ].filter(({ value }) => value)
-  if (row.relatedName && !fields.some(({ value }) => value === row.relatedName)) {
-    fields.push({ label: 'Related to', value: row.relatedName })
-  }
-  return { ...row.entry, fields: [...fields, ...row.fields] }
-}
-
-function newestFirst(a: ActivityRow, b: ActivityRow) {
-  return (b.entry.date?.getTime() ?? -Infinity) - (a.entry.date?.getTime() ?? -Infinity)
+function currentBusiness(record: LiveRecord) {
+  return record.published === true && businessReviewStatus(record) === 'approved' &&
+    !isRemovedBusiness(record) &&
+    ![record.status, record.approvalStatus].some((status) => /^(suspended|inactive)$/i.test(String(status)))
 }
 
 export function watchActivityLogs(onFeed: (feed: ActivityFeed) => void) {
-  const names = new Map<string, Promise<string>>()
   let audit: LiveFeed | undefined
-  let payments: LiveFeed | undefined
-  let customers: LiveFeed | undefined
-  let revision = 0
+  let businesses: LiveFeed | undefined
+  const subscriptions = new Map<string, { key: string; stop: () => void }>()
+  type Payment = { payment?: Fields; error?: string }
+  const payments = new Map<string, Payment>()
+  type Summary = { loading: boolean; bankName?: string; error?: string }
+  const summaries = new Map<string, Summary>()
 
-  function lookupName(collectionPath: string | undefined, id: string, keys: string[]) {
-    if (!collectionPath || !id || id.includes('/')) return Promise.resolve('')
-    const path = `${collectionPath}/${id}`
-    const cached = names.get(path)
+  function summaryFor(id: string) {
+    const cached = summaries.get(id)
     if (cached) return cached
-    const request = Promise.resolve().then(() => getDoc(doc(db, collectionPath, id))).then((snapshot) => {
-      const data = snapshot.data()
-      return data ? recordText(data, ...keys) ||
-        [recordText(data, 'firstName'), recordText(data, 'lastName')].filter(Boolean).join(' ') : ''
-    }).catch(() => {
-      names.delete(path)
-      return ''
+    const result: Summary = { loading: true }
+    summaries.set(id, result)
+    void loadApprovedBankSummary(id).then((summary) => {
+      result.bankName = summary?.bankName
+    }).catch((error) => {
+      result.error = firebaseError(error)
+    }).finally(() => {
+      result.loading = false
+      if (summaries.get(id) === result) publish()
     })
-    names.set(path, request)
-    return request
+    return result
   }
 
   function publish() {
-    const current = ++revision
-    const auditRows = (audit?.records ?? []).map((record) => activitySource(record, 'audit'))
-    const registeredIds = new Set(auditRows.filter((row) => row.isCustomerRegistration).map((row) => row.customerId))
-    const registrationRows = (customers?.records ?? []).flatMap((customer) => {
-      const createdAt = registrationDate(customer)
-      if (!createdAt || registeredIds.has(customer.id)) return []
-      return [activitySource({
-        id: customer.id, customerId: customer.id, action: 'customer_registered', createdAt,
-        customerName: recordText(customer, 'fullName', 'displayName', 'name'),
-      }, 'registration')]
-    }).sort(newestFirst).slice(0, recentLimit)
-    const paymentRows = (payments?.records ?? []).flatMap((record) => {
-      const row = activitySource(record, 'transaction')
-      return row.customerId || row.customerName || row.entry.kind === 'plan' ? [row] : []
-    }).sort(newestFirst)
-      .slice(0, recentLimit)
-    const rows = [...auditRows, ...registrationRows, ...paymentRows]
-    const loading = !audit || !payments || !customers
-    const errors = [audit?.error, payments?.error, customers?.error].filter((error): error is string => Boolean(error))
-    onFeed({ entries: rows.map((row) => activityEntry(row)), loading, errors })
+    if (!audit || !businesses) return
+    const active = new Map(businesses.records?.map((business) => [business.id, business]))
+    const entries: ActivityEntry[] = []
+    const logged = new Set<string>()
+    const errors = new Set([audit.error, businesses.error].filter((error): error is string => Boolean(error)))
+    const rowsByBusiness = new Map<string, ActivityEntry[]>()
+    for (const record of audit.records ?? []) {
+      const sources = [record, ...nested(record, 'details')]
+      const field = readFields(sources)
+      const id = field('businessId') || field('targetId', 'targetUid', 'entityId')
+      const business = active.get(id)
+      if (!business) continue
+      const action = field('action', 'eventType', 'event').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ')
+      const context = action + ' ' + field('category', 'entityType', 'targetType', 'type')
+      if (/customer|subscription|plan|support|ticket|query/i.test(context)) continue
+      const bank = /bank/i.test(context) || Boolean(field('bankReviewStatus', 'bankVerificationStatus', 'bankAccountStatus'))
+      if (!bank && !(/business/i.test(context) && /registration|approval|review|verification|approved|verified/i.test(context))) continue
+      const result = action.match(/\b(approved|verified|rejected|pending|suspended)$/i)?.[1]
+      const status = approvalStatus(field('decision', 'newStatus') || result ||
+        (bank ? field('bankReviewStatus', 'bankVerificationStatus', 'bankAccountStatus') : field('approvalStatus')) ||
+        field('reviewStatus', 'status', 'verificationStatus'))
+      if (!status) continue
+      const section = bank ? 'bank' : 'business'
+      const entry: ActivityEntry = {
+        id: 'audit:' + record.id, section, bankName: '', status,
+        businessName: recordText(business, 'businessName', 'name') || field('businessName', 'targetName'),
+        date: sources.map((source) => dateOf(source.createdAt) ?? dateOf(source.timestamp) ?? dateOf(source.approvedAt) ?? dateOf(source.verifiedAt)).find(Boolean),
+      }
+      if (!matchesRegistration(business, field('registrationRevision'), entry.date)) continue
+      const rows = rowsByBusiness.get(id) ?? []
+      rows.push(entry)
+      rowsByBusiness.set(id, rows)
+      logged.add(section + ':' + id)
+    }
 
-    void Promise.all(rows.map(async (row) => {
-      const [ticketTitle, businessName, customerName, planName] = await Promise.all([
-        row.ticketTitle || lookupName(row.supportCollection, row.ticketId, ['subject', 'title']),
-        row.businessName || lookupName('businesses', row.businessId, ['businessName', 'name']),
-        row.customerName || lookupName(customersCollection, row.customerId, ['fullName', 'displayName', 'name']),
-        row.planName || lookupName(row.businessId && !row.businessId.includes('/') ? `businesses/${row.businessId}/plans` : undefined,
-          row.planId, ['name', 'title']),
-      ])
-      return activityEntry(row, { ...row, ticketTitle, businessName, customerName, planName })
-    })).then((entries) => {
-      if (revision === current) onFeed({ entries, loading, errors })
-    })
+    for (const [id, business] of active) {
+      const businessName = recordText(business, 'businessName', 'name')
+      const result = payments.get(id)
+      const payment = result?.payment && bankDetails(result.payment)
+      const bank = payment && matchesRegistration(business, payment.revision, payment.date) ? payment : undefined
+      // A published business or historical audit event does not establish that
+      // the current bank request has an approved summary.
+      const summary = bank?.status && result?.payment?.accountSummaryAvailable !== false
+        ? summaryFor(id) : undefined
+      if (summary?.error) errors.add(summary.error)
+      const bankName = summary?.bankName || ''
+      for (const row of rowsByBusiness.get(id) ?? []) entries.push({ ...row, bankName })
+      const created = registrationDate(business)
+      if (created) entries.push({
+        id: 'added:' + id, section: 'business', businessName, bankName, added: true, date: created,
+      })
+      if (result?.error) errors.add(result.error)
+      if (!logged.has('business:' + id)) {
+        entries.push({
+          id: 'business:' + id, section: 'business', businessName, bankName,
+          status: approvalStatus(recordText(business, 'status')) ?? approvalStatus(recordText(business, 'approvalStatus')) ?? 'Approved',
+          date: [business.approvedAt, business.verifiedAt, business.publishedAt, business.reviewedAt]
+            .map(dateOf).find((date) => date && matchesRegistration(business, '', date)),
+        })
+      }
+      if (bank?.status && !logged.has('bank:' + id)) entries.push({
+        id: 'bank:' + id, section: 'bank', businessName, bankName, status: bank.status, date: bank.date,
+      })
+    }
+    const loading = payments.size < active.size || [...summaries.values()].some((summary) => summary.loading)
+    onFeed({ entries, loading, errors: [...errors] })
   }
 
-  const stopAudit = watchRecords('adminAuditLogs', [orderBy('createdAt', 'desc'), limit(recentLimit)], (feed) => {
+  const stopAudit = watchRecords('adminAuditLogs', [], (feed) => {
     audit = feed
     publish()
   })
-  const stopPayments = watchRecords('transactions', [], (feed) => {
-    payments = feed
+  const stopBusinesses = watchRecords('businesses', [where('published', '==', true)], (feed) => {
+    const records = feed.records?.filter(currentBusiness) ?? []
+    businesses = { ...feed, records }
+    const keys = new Map(records.map((record) => [record.id, registrationKey(record)]))
+    for (const [id, { key, stop }] of subscriptions) {
+      if (keys.get(id) === key) continue
+      stop()
+      subscriptions.delete(id)
+      payments.delete(id)
+      summaries.delete(id)
+    }
+    for (const [id, key] of keys) {
+      if (subscriptions.has(id)) continue
+      const stop = watchBusinessPaymentVerification(id, (result) => {
+        if (payments.has(id)) summaries.delete(id)
+        payments.set(id, result)
+        publish()
+      })
+      subscriptions.set(id, { key, stop })
+    }
     publish()
   })
-  const stopCustomers = watchCustomers((feed) => {
-    customers = feed
-    publish()
-  })
-
   return () => {
-    revision++
     stopAudit()
-    stopPayments()
-    stopCustomers()
+    stopBusinesses()
+    subscriptions.forEach(({ stop }) => stop())
+    payments.clear()
+    summaries.clear()
   }
 }

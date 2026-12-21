@@ -5,10 +5,11 @@ import {
 } from 'lucide-react'
 import { Link, NavLink, useMatch } from 'react-router-dom'
 import { pages } from './adminPages'
+import { BrandMark } from './BrandMark'
 import type { AdminPage } from './adminPages'
 import { BusinessApprovals } from './BusinessApprovals'
 import { Businesses } from './Businesses'
-import { Customers } from './Customers'
+import { CustomerMemberships, Customers } from './Customers'
 import { Transactions } from './Transactions'
 import { MembershipPlans } from './MembershipPlans'
 import { SupportQueries } from './SupportQueries'
@@ -17,24 +18,30 @@ import { AdminProfile } from './AdminProfile'
 import { signOut } from 'firebase/auth'
 import { auth } from './services/firebase'
 import type { BusinessApplication } from './services/businessApplications'
+import type { BankQueue } from './useBankQueue'
 import './AdminLayout.css'
 import './PortalTheme.css'
 
 const Dashboard = lazy(() => import('./Dashboard'))
 
-export function AdminLayout({ page, email, fullName, applications, queueError, onReviewed, onProfileUpdated }: {
+export function AdminLayout({ page, email, fullName, applications, queueError, bankQueue, onReviewed, onProfileUpdated }: {
+  bankQueue?: BankQueue
   page: AdminPage; email: string; fullName: string; applications: BusinessApplication[]; queueError?: string; onReviewed: (businessId: string) => void
   onProfileUpdated: (fullName: string, email: string) => void
 }) {
   const [collapsed, setCollapsed] = useState(false)
+  const pendingCount = applications.length + (bankQueue?.requests?.length ?? 0)
   const [drawer, setDrawer] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const isCustomerDirectory = useMatch('/customers')
   const isMembershipDetails = useMatch('/membership-plans/:businessId')
+  const monthlySummary = useMatch('/transactions/monthly-summary')
+  const businessRecords = useMatch('/transactions/business/:businessId')
   const [logoutError, setLogoutError] = useState('')
   const [loggingOut, setLoggingOut] = useState(false)
   const isBusinessPage = page.path === '/business-approvals' || page.path === '/businesses'
-  const title = isMembershipDetails ? 'Membership Details' : page.title
+  const title = monthlySummary ? 'Monthly Summary' : businessRecords ? 'Complete Business Payment Records'
+    : isMembershipDetails ? 'Membership Details' : page.title
 
   useEffect(() => {
     document.title = `${title} | Subberry Super Admin`
@@ -64,7 +71,7 @@ export function AdminLayout({ page, email, fullName, applications, queueError, o
     <aside className="admin-sidebar" id="admin-sidebar">
       <div className="admin-brand">
         <Link to="/dashboard" aria-label="Subberry dashboard" onClick={closeNavigation}>
-          <span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>
+          <BrandMark size={36} />
           <span className="admin-wordmark">subberry<span className="wordmark-dot">.</span></span>
         </Link>
         <button type="button" className="header-icon desktop-toggle" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
@@ -78,9 +85,9 @@ export function AdminLayout({ page, email, fullName, applications, queueError, o
           <p className="nav-label">{group}</p>
           {pages.filter((item) => item.group === group).map(({ path, title, icon: Icon }) => <NavLink
             key={path} to={path} end={!['/businesses', '/customers', '/membership-plans', '/transactions'].includes(path)}
-            className="nav-item" aria-label={title} title={title} onClick={closeNavigation}>
+            className="nav-item" aria-label={path === '/business-approvals' && pendingCount ? `${title}, ${pendingCount} pending` : title} title={title} onClick={closeNavigation}>
             <Icon size={16} strokeWidth={1.75} aria-hidden="true" /><span>{title}</span>
-            {path === '/business-approvals' && applications.length > 0 && <span className="nav-count">{applications.length}</span>}
+            {path === '/business-approvals' && pendingCount > 0 && <span className="nav-count" aria-live="polite">{pendingCount}</span>}
             <ChevronRight className="nav-chevron" size={14} aria-hidden="true" />
           </NavLink>)}
         </div>)}
@@ -111,22 +118,20 @@ export function AdminLayout({ page, email, fullName, applications, queueError, o
       <main className={page.path === '/dashboard' ? 'admin-content dashboard-content' : 'admin-content'}>
         {logoutError && <p className="admin-error" role="alert">{logoutError}</p>}
         {page.path === '/dashboard' ? <Suspense fallback={<p role="status">Loading dashboard…</p>}>
-          <Dashboard onNavigate={closeNavigation} applications={applications} queueError={queueError} />
+          <Dashboard onNavigate={closeNavigation} applications={applications} queueError={queueError} bankQueue={bankQueue} />
         </Suspense>
           : page.path === '/admin-profile' ? <AdminProfile fullName={fullName} email={email} onProfileUpdated={onProfileUpdated} />
             : page.path === '/businesses' ? <Businesses />
               : page.path === '/customers' ? <Customers />
                 : page.path === '/activity-logs' ? <ActivityLogs />
                   : page.path === '/membership-plans' ? <MembershipPlans />
+                  : page.path === '/customer-memberships' ? <CustomerMemberships />
                     : page.path === '/transactions' ? <Transactions />
                       : <section className={isBusinessPage ? 'admin-section business-section' : 'admin-section'}>
               <div className="section-icon"><page.icon size={23} aria-hidden="true" /></div>
               <h1>{page.title}</h1>
               {page.path === '/business-approvals'
-                ? <>
-                  {queueError && <p role="alert">Could not refresh business approvals. {queueError}</p>}
-                  <BusinessApprovals applications={applications} onReviewed={onReviewed} />
-                </>
+                ? <BusinessApprovals applications={applications} queueError={queueError} bankQueue={bankQueue} onReviewed={onReviewed} />
                 : page.path === '/customer-queries' ? <SupportQueries key="customer" kind="customer" />
                   : page.path === '/business-queries' ? <SupportQueries key="business" kind="business" />
                     : <p>This section is not connected yet.</p>}
